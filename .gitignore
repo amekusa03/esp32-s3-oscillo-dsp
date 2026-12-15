@@ -16,6 +16,7 @@ drc.rpt
 
 # ESP-IDF / Build artifacts (future firmware)
 build/
+sdkconfig
 sdkconfig.old
 managed_components/
 
