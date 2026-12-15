@@ -2,9 +2,11 @@ idf_component_register(
     SRCS
         "main.c"
         "adc_sampler.c"
+        "dsp_fft.c"
     INCLUDE_DIRS
         "."
     REQUIRES
         esp_adc
         esp_timer
+        espressif__esp-dsp
 )

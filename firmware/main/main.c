@@ -1,6 +1,8 @@
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include "adc_sampler.h"
+#include "dsp_fft.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -8,6 +10,15 @@
 #include "freertos/task.h"
 
 static const char *TAG = "app_main";
+
+static volatile dsp_window_t s_fft_window = DSP_WINDOW_HANN;
+static volatile bool s_run_bench_req = false;
+
+// 2 x 512-sample accumulation buffers for 1024-pt real-time FFT
+static float s_ch1_ring[DSP_FFT_RT_SIZE];
+static float s_btl_ring[DSP_FFT_RT_SIZE];
+static dsp_fft_result_t s_fft_ch1;
+static dsp_fft_result_t s_fft_btl;
 
 typedef struct {
     float avg_mv;
@@ -51,7 +62,7 @@ static signal_stats_t compute_stats(const float *buf, uint16_t n)
 
 static void console_mode_task(void *arg)
 {
-    ESP_LOGI(TAG, "Console commands: '1' = 1ch 80kSPS, '2' = 2ch BTL 40kSPSx2, '3' = 3ch 27kSPSx3");
+    ESP_LOGI(TAG, "Console commands: '1'=1ch 80kSPS, '2'=2ch BTL, '3'=3ch, 'w'=Hann/Blackman, 'b'=FFT benchmark");
     while (true) {
         int c = fgetc(stdin);
         if (c == '1') {
@@ -60,6 +71,11 @@ static void console_mode_task(void *arg)
             adc_sampler_set_mode(ADC_MODE_2CH_BTL);
         } else if (c == '3') {
             adc_sampler_set_mode(ADC_MODE_3CH_ALL);
+        } else if (c == 'w' || c == 'W') {
+            s_fft_window = (s_fft_window == DSP_WINDOW_HANN) ? DSP_WINDOW_BLACKMAN : DSP_WINDOW_HANN;
+            ESP_LOGI(TAG, "FFT window switched to: %s", dsp_fft_window_name(s_fft_window));
+        } else if (c == 'b' || c == 'B') {
+            s_run_bench_req = true;
         }
         vTaskDelay(pdMS_TO_TICKS(50));
     }
@@ -67,7 +83,10 @@ static void console_mode_task(void *arg)
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "=== esp32-s3-oscillo-dsp (Issue #3: GDMA 1-3ch ADC Sampler) ===");
+    ESP_LOGI(TAG, "=== esp32-s3-oscillo-dsp (Issue #3 + #4: GDMA ADC + esp-dsp PIE SIMD FFT) ===");
+
+    ESP_ERROR_CHECK(dsp_fft_init());
+    dsp_fft_run_benchmark();
 
     adc_sampler_config_t cfg = {
         .initial_mode = ADC_MODE_3CH_ALL,
@@ -84,38 +103,62 @@ void app_main(void)
 
     int64_t last_log_us = esp_timer_get_time();
     uint32_t frames_in_window = 0;
+    uint8_t half_idx = 0;
+    bool ring_ready = false;
 
     while (true) {
+        if (s_run_bench_req) {
+            s_run_bench_req = false;
+            dsp_fft_run_benchmark();
+        }
+
         adc_frame_t *frame = NULL;
         if (xQueueReceive(frame_queue, &frame, pdMS_TO_TICKS(500)) != pdTRUE || frame == NULL) {
             continue;
         }
         frames_in_window++;
 
+        // Stitch two 512-sample frames into 1024-sample FFT buffer
+        const size_t offset = (size_t)half_idx * ADC_FRAME_SAMPLES;
+        if (frame->has_ch1) {
+            memcpy(&s_ch1_ring[offset], frame->ch1_mv, ADC_FRAME_SAMPLES * sizeof(float));
+        }
+        if (frame->has_ch2_btl) {
+            memcpy(&s_btl_ring[offset], frame->ch2_btl_mv, ADC_FRAME_SAMPLES * sizeof(float));
+        }
+        half_idx ^= 1;
+        if (half_idx == 0) {
+            ring_ready = true;
+        }
+
         const int64_t now_us = esp_timer_get_time();
-        if (now_us - last_log_us >= 1000000) {
+        if (ring_ready && (now_us - last_log_us >= 1000000)) {
             const float dt_sec = (float)(now_us - last_log_us) / 1e6f;
             const float fps = (float)frames_in_window / dt_sec;
             const float eff_ksps = (fps * (float)frame->count) / 1000.0f;
+            const dsp_window_t win = s_fft_window;
 
-            ESP_LOGI(TAG, "[%s] %.1f fps (eff %.1f kSPS/ch, seq=%lu)",
+            ESP_LOGI(TAG, "[%s] %.1f fps (eff %.1f kSPS/ch, win=%s, seq=%lu)",
                      adc_sampler_mode_name(frame->mode),
-                     fps, eff_ksps, (unsigned long)frame->seq);
+                     fps, eff_ksps, dsp_fft_window_name(win), (unsigned long)frame->seq);
 
             if (frame->has_ch1) {
                 signal_stats_t s1 = compute_stats(frame->ch1_mv, frame->count);
-                ESP_LOGI(TAG, "  CH1 (GPIO1): avg=%.1fmV  Vpp=%.1fmV  AC_rms=%.1fmV  [%.0f..%.0f mV]%s",
-                         s1.avg_mv, s1.vpp_mv, s1.ac_rms_mv, s1.min_mv, s1.max_mv,
-                         frame->ch1_clipped ? "  [CLIP!]" : "");
+                dsp_fft_compute_1024(s_ch1_ring, frame->sample_rate_per_ch_hz, win, &s_fft_ch1);
+                ESP_LOGI(TAG, "  CH1 (GPIO1): avg=%.1fmV  Vpp=%.1fmV  AC_rms=%.1fmV%s | FFT1024: peak=%.0fHz (%.1fdBV, floor=%.1fdBV, %lldus)",
+                         s1.avg_mv, s1.vpp_mv, s1.ac_rms_mv,
+                         frame->ch1_clipped ? " [CLIP!]" : "",
+                         s_fft_ch1.peak_freq_hz, s_fft_ch1.peak_dbv, s_fft_ch1.noise_floor_dbv,
+                         (long long)s_fft_ch1.elapsed_us);
             }
             if (frame->has_ch2_btl) {
-                signal_stats_t sp = compute_stats(frame->ch2p_mv, frame->count);
-                signal_stats_t sm = compute_stats(frame->ch2m_mv, frame->count);
                 signal_stats_t sb = compute_stats(frame->ch2_btl_mv, frame->count);
-                ESP_LOGI(TAG, "  CH2+ (GPIO2): avg=%.1fmV  CH2- (GPIO3): avg=%.1fmV%s",
-                         sp.avg_mv, sm.avg_mv, frame->ch2_clipped ? "  [CLIP!]" : "");
-                ESP_LOGI(TAG, "  CH2 BTL (x21): avg=%.2fV  Vpp=%.2fV  AC_rms=%.2fV",
-                         sb.avg_mv / 1000.0f, sb.vpp_mv / 1000.0f, sb.ac_rms_mv / 1000.0f);
+                dsp_fft_compute_1024(s_btl_ring, frame->sample_rate_per_ch_hz, win, &s_fft_btl);
+                ESP_LOGI(TAG, "  CH2 BTL(x21): avg=%.2fV  Vpp=%.2fV  AC_rms=%.2fV%s | FFT1024: peak=%.0fHz (%.1fdBV, %lldus)",
+                         sb.avg_mv / 1000.0f, sb.vpp_mv / 1000.0f, sb.ac_rms_mv / 1000.0f,
+                         frame->ch2_clipped ? " [CLIP!]" : "",
+                         s_fft_btl.peak_freq_hz, s_fft_btl.peak_dbv,
+                         (long long)s_fft_btl.elapsed_us);
             }
 
             last_log_us = now_us;
