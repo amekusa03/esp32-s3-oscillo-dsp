@@ -40,6 +40,7 @@
 - [SPEC.md](SPEC.md) — システム仕様・AFE回路図・ピン配置・DSP/通信ソフトウェア概要
 - [hardware/kicad/esp32-s3-oscillo-dsp.kicad_sch](hardware/kicad/esp32-s3-oscillo-dsp.kicad_sch) — KiCad 9 回路図（ERC 0エラー/0警告確認済み、[PDF](hardware/kicad/esp32-s3-oscillo-dsp.pdf) / [SVG](hardware/kicad/esp32-s3-oscillo-dsp.svg)）
 - [hardware/BOM.md](hardware/BOM.md) / [hardware/BOM.csv](hardware/BOM.csv) — 回路図対応の部品表（BOM）
+- [hardware/LAYOUT.md](hardware/LAYOUT.md) — Cタイプユニバーサル基板（`109694`）向け実装配置図・極性チェック・通電テスト手順
 
 ---
 
