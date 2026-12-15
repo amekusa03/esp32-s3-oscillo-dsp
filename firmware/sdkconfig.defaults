@@ -5,3 +5,6 @@ CONFIG_FREERTOS_HZ=1000
 
 # Enable ADC continuous driver ISR in IRAM for low-jitter DMA callbacks
 CONFIG_ADC_CONTINUOUS_ISR_IRAM_SAFE=y
+
+# Use native ESP32-S3 USB-Serial/JTAG as primary console (stdout + stdin over /dev/ttyACM0)
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
