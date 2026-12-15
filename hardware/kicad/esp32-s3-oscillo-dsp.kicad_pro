@@ -1,0 +1,29 @@
+{
+  "board": {
+    "design_settings": {},
+    "layer_presets": []
+  },
+  "meta": {
+    "filename": "esp32-s3-oscillo-dsp.kicad_pro",
+    "version": 1
+  },
+  "net_settings": {
+    "classes": [
+      {
+        "name": "Default"
+      }
+    ]
+  },
+  "schematic": {
+    "drawing": {},
+    "meta": {
+      "version": 1
+    }
+  },
+  "sheets": [
+    [
+      "bf91612b-9efe-5664-8ac2-be16a2e42c13",
+      "Root"
+    ]
+  ]
+}
