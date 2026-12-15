@@ -7,7 +7,7 @@
 	(title_block
 		(title "ESP32-S3 Edge DSP Passive AFE")
 		(date "2026-12-15")
-		(rev "v1.0")
+		(rev "v1.1")
 		(company "amekusa03 / esp32-s3-oscillo-dsp")
 		(comment 1 "Op-amp-less passive divider + Schottky clamp + software pseudo-differential")
 		(comment 2 "Powered by isolated USB 5V (4x AA alkaline battery pack) + Wi-Fi SoftAP")
@@ -2177,11 +2177,11 @@
 			(at 128.27 33.02 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "0.1uF"
+		(property "Value" "0.1uF 50V"
 			(at 128.27 35.56 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Footprint" "Capacitor_THT:C_Disc_D5.0mm_W2.5mm_P5.00mm"
+		(property "Footprint" "Capacitor_THT:C_Disc_D3.8mm_W2.6mm_P2.50mm"
 			(at 124.46 34.29 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -2323,7 +2323,7 @@
 			(at 41.91 75.74 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "PPTC 100mA/60V"
+		(property "Value" "MF-R010 0.1A/60V"
 			(at 41.91 82.55 0)
 			(effects (font (size 1.27 1.27)))
 		)
@@ -2844,7 +2844,7 @@
 			(at 127.00 83.40 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "SW_RANGE_3P"
+		(property "Value" "SW_4P3T (106778)"
 			(at 127.00 94.40 0)
 			(effects (font (size 1.27 1.27)))
 		)
@@ -2993,7 +2993,7 @@
 			(at 165.56 95.25 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "470pF"
+		(property "Value" "470pF 1kV"
 			(at 165.56 97.79 0)
 			(effects (font (size 1.27 1.27)))
 		)
@@ -3410,7 +3410,7 @@
 			(at 117.30 161.29 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "470pF"
+		(property "Value" "470pF 1kV"
 			(at 117.30 163.83 0)
 			(effects (font (size 1.27 1.27)))
 		)
@@ -3779,7 +3779,7 @@
 			(at 117.30 191.77 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "470pF"
+		(property "Value" "470pF 1kV"
 			(at 117.30 194.31 0)
 			(effects (font (size 1.27 1.27)))
 		)

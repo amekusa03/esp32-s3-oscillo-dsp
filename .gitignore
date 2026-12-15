@@ -1,0 +1,26 @@
+# Personal order / cart PDFs (prevent accidental commit of personal info)
+/*.pdf
+*秋月電子*.pdf
+注文履歴*.pdf
+買い物かご*.pdf
+
+# KiCad temporary / backup files
+*-backups/
+*.kicad_prl
+*.lck
+fp-info-cache
+sym-lib-table.bak
+fp-lib-table.bak
+erc.rpt
+drc.rpt
+
+# ESP-IDF / Build artifacts (future firmware)
+build/
+sdkconfig.old
+managed_components/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+*~

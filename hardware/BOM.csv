@@ -1,12 +1,12 @@
 Designator,Quantity,Value,Description,Footprint,SupplierRef,Notes
-F1,1,PPTC 100mA/60V,Resettable Polyfuse 0.1A Hold / 0.2A Trip / 60V,Fuse:Fuse_Bourns_MF-RG300,Akizuki 112911 (MF-R010),CH1 input overcurrent protection
-D1 D2 D3 D4 D5 D6,6,1N5819,Schottky Barrier Diode 40V 1A,Diode_THT:D_DO-41_SOD81_P2.54mm_Vertical_KathodeUp,Akizuki 117244 (10pcs),Clamp to +3.3V_ANA and GND (BAT43 also OK)
-SW1,1,SW_RANGE_3P,3-Position Range Switch (1P3T or 4P3T Rotary),Rotary / Panel Mount,Akizuki 106778 (4P3T),CH1 range select (DC33V / AC+-6V / AC+-1.6V)
+F1,1,MF-R010 0.1A/60V,Resettable Polyfuse 0.1A Hold / 0.2A Trip / 60V,Fuse:Fuse_Bourns_MF-RG300,Akizuki 112911 (MF-R010),CH1 input overcurrent protection
+D1 D2 D3 D4 D5 D6,6,1N5819,Schottky Barrier Diode 40V 1A,Diode_THT:D_DO-41_SOD81_P2.54mm_Vertical_KathodeUp,Akizuki 117244 (10pcs),Clamp to +3.3V_ANA and GND
+SW1,1,SW_4P3T (106778),4-Pole 3-Throw Rotary Switch (1 pole used for CH1),Rotary / Panel Mount,Akizuki 106778 (4P3T),CH1 range select (DC33V / AC+-6V / AC+-1.6V)
 C1,1,470uF 16V,Electrolytic Capacitor 470uF 16V,Capacitor_THT:CP_Radial_D8.0mm_P3.50mm,Akizuki 108426,USB 5V battery brownout prevention
 C2,1,100uF 16V,Electrolytic Capacitor 100uF 16V,Capacitor_THT:CP_Radial_D6.3mm_P2.50mm,Akizuki 105002,+3.3V_ANA RC filter bulk cap
-C3,1,0.1uF,Ceramic Capacitor 0.1uF 50V (104),Capacitor_THT:C_Disc_D5.0mm_W2.5mm_P5.00mm,Generic 0.1uF 50V,+3.3V_ANA high-frequency bypass
+C3,1,0.1uF 50V,Ceramic Capacitor 0.1uF 50V X7R 2.54mm,Capacitor_THT:C_Disc_D3.8mm_W2.6mm_P2.50mm,Akizuki 113582 (10pcs),+3.3V_ANA high-frequency bypass
 C4 C5,2,2.2uF 50V X7R,Non-polarized MLCC 2.2uF 50V X7R 5mm,Capacitor_THT:C_Rect_L7.0mm_W3.5mm_P5.00mm,Akizuki 108152,CH1 AC coupling (50V rated required for 12V/24V)
-C6 C7 C8,3,470pF,Ceramic Capacitor 470pF,Capacitor_THT:C_Disc_D5.0mm_W2.5mm_P5.00mm,Akizuki 108009,Anti-aliasing LPF and SAR ADC sample-hold cap
+C6 C7 C8,3,470pF 1kV,Ceramic Capacitor 470pF 1kV B 5mm,Capacitor_THT:C_Disc_D5.0mm_W2.5mm_P5.00mm,Akizuki 108009,Anti-aliasing LPF and SAR ADC sample-hold cap
 R1,1,10,Metal Film Resistor 10 Ohm 1/4W 1%,Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal,Generic 1/4W 1%,+3.3V_ANA RC filter resistor
 R2,1,100k 1%,Metal Film Resistor 100k Ohm 1/4W 1%,Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal,Generic 1/4W 1%,CH1 DC 0-33V top divider
 R3,1,11k 1%,Metal Film Resistor 11k Ohm 1/4W 1%,Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P2.54mm_Vertical,Generic 1/4W 1%,CH1 DC 0-33V bottom divider (10k+1k series OK)
@@ -15,5 +15,5 @@ R5 R6 R8 R9 R12 R13 R16 R17,8,22k 1%,Metal Film Resistor 22k Ohm 1/4W 1%,Resisto
 R7,1,1k,Metal Film Resistor 1k Ohm 1/4W 1%,Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal,Generic 1/4W 1%,CH1 AC +-1.6V series protection
 R10 R14 R18,3,100,Metal Film Resistor 100 Ohm 1/4W 1%,Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal,Generic 1/4W 1%,ADC pin series protection (GPIO1/2/3)
 R11 R15,2,220k 1%,Metal Film Resistor 220k Ohm 1/4W 1%,Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal,Generic 1/4W 1%,CH2 BTL pseudo-differential input (1/21 ratio)
-J1 J2,2,Conn_01x02,2-pin Input Header / Terminal Block,Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical,Generic 2.54mm,CH1_IN and CH2_BTL_IN
-J3,1,Conn_01x06,6-pin Interface Header to ESP32-S3,Connector_PinHeader_2.54mm:PinHeader_1x06_P2.54mm_Vertical,Generic 2.54mm,5V / 3V3 / GND / GPIO1 / GPIO2 / GPIO3
+J1 J2,2,Conn_01x02,2-pin Input Header (cut from 1x40P),Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical,Akizuki 100167 (1x40P),CH1_IN and CH2_BTL_IN
+J3,1,Conn_01x06,6-pin Interface Header to ESP32-S3 (cut from 1x40P),Connector_PinHeader_2.54mm:PinHeader_1x06_P2.54mm_Vertical,Akizuki 100167 (1x40P),5V / 3V3 / GND / GPIO1 / GPIO2 / GPIO3
