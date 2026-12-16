@@ -41,6 +41,7 @@
 - [hardware/kicad/esp32-s3-oscillo-dsp.kicad_sch](hardware/kicad/esp32-s3-oscillo-dsp.kicad_sch) — KiCad 9 回路図（ERC 0エラー/0警告確認済み、[PDF](hardware/kicad/esp32-s3-oscillo-dsp.pdf) / [SVG](hardware/kicad/esp32-s3-oscillo-dsp.svg)）
 - [hardware/BOM.md](hardware/BOM.md) / [hardware/BOM.csv](hardware/BOM.csv) — 回路図対応の部品表（BOM）
 - [hardware/LAYOUT.md](hardware/LAYOUT.md) — Cタイプユニバーサル基板（`109694`）向け実装配置図・極性チェック・通電テスト手順
+- [hardware/pcb.html](hardware/pcb.html) / [hardware/pcb.svg](hardware/pcb.svg) — `109694`（片面・十字配線）最適化インタラクティブ実装・切断・配線図（GNDプレーン＋銅箔アイランド・絶縁線9本・BFS短絡検証済み）
 
 ---
 

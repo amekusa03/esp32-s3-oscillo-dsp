@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cタイプ基板(109694) 最適化実装配線図</title>
+<style>
+  body {
+    font-family: "Meiryo", sans-serif;
+    max-width: 1120px; margin: 20px auto;
+    padding: 0 14px; color: #203040; background: #eef3f7;
+  }
+  h1 { font-size: 24px; }
+  .notice {
+    background: #fff2d5; border-left: 5px solid #dd961d;
+    padding: 12px; line-height: 1.75; margin-bottom: 12px;
+  }
+  .ok {
+    background: #e6f6ec; border-left: 5px solid #1e8e4e;
+    padding: 10px 12px; line-height: 1.7; margin-bottom: 12px; font-size: 14px;
+  }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 10px;
+    align-items: center; margin: 14px 0;
+  }
+  select, button { font: inherit; padding: 8px; }
+  #drawing {
+    background: white; border: 1px solid #bcc8d2; overflow: auto;
+  }
+  svg { display: block; width: 100%; min-width: 850px; }
+  li { margin: 6px 0; }
+  #connections { background: white; padding: 12px 22px; }
+  .small { font-size: 14px; }
+</style>
+
+<h1>ESP32-S3 SuperMini／Cタイプ十字配線基板(109694) 最適化実装図</h1>
+
+<div class="ok" id="summary"></div>
+
+<div class="notice">
+  <b>秋月 `109694`（片面・十字配線 Cタイプ 72×47mm）最適化版</b>（実寸印刷用ではありません）<br>
+  ・<b>片面基板のため、銅箔カットは「裏面（ハンダ面）」のみ</b>です（表の加工は不要）。<br>
+  ・<b>未指定の背景銅箔はすべて GND プレーン</b>として残すため、GND 用の絶縁線とカットが不要になります。<br>
+  ・赤印の銅箔をカッター等で切断し、部品を付ける前に <b>5V / 3V3 / A(+3.3V_ANA) / 各信号島と GND 間の絶縁</b> をテスターで確認してください。<br>
+  ・裏面図は左右反転済みです。穴番号（列1〜27・行1〜17）は部品面と共通です。
+</div>
+
+<div class="controls">
+  <label>表示：
+    <select id="view">
+      <option value="top">部品面</option>
+      <option value="back">裏面配線（左右反転）</option>
+      <option value="cutBack">切断図・裏面（左右反転）</option>
+      <option value="cutTop">切断図・部品面透視</option>
+    </select>
+  </label>
+  <label>接続点：
+    <select id="net"></select>
+  </label>
+  <button id="saveSvg">SVG画像を保存</button>
+  <button id="savePng">PNG画像を保存</button>
+</div>
+
+<div id="drawing"></div>
+<p id="count" class="small"></p>
+
+<div class="notice small">
+  <b>組立時の注意</b><br>
+  ・<b>ダイオード D1〜D6 (1N5819)</b>：部品面図の<b>銀色の帯（カソード K）</b>の向きを必ず合わせてください（D1/D3/D5 は A 側が帯、D2/D4/D6 は信号島側が帯）。<br>
+  ・<b>電解コンデンサ C1 (470µF) / C2 (100µF)</b>：図の <b>＋ / －</b> の極性を合わせてください（C1: 左＋/右－、C2: 上＋/下－）。<br>
+  ・<b>SW1 (`106778` 4回路3接点)</b>：左下（列3〜6・行17）からリード線4本で基板外へ引き出します。実物の COM と各接点は導通確認してください。<br>
+  ・<b>SP+ と SP- は BTL 差動入力</b>です。絶対に GND に落とさないでください。<br>
+  ・SuperMini を他用途でも使い回す場合は、9P×2列のピンソケット（メス）経由で実装してください。
+</div>
+
+<h2>追加する絶縁線（ジャンパー線）一覧</h2>
+<div id="connections"></div>
+
+<details>
+  <summary>全部品の取付穴・向きを表示（33部品）</summary>
+  <ul id="partsList"></ul>
+</details>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const pitch = 30, ox = 75, oy = 140;
+const pads = new Map(), parts = [], islands = new Map();
+
+const key = (c, r) => c + "," + r;
+const esc = s => String(s).replace(/[&<>"]/g, ch =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
+const address = p => `列${p.c}・行${p.r}`;
+
+function exists(c, r) {
+  if (c < 1 || c > 27 || r < 1 || r > 17) return false;
+  if ((r === 1 || r === 17) && (c < 3 || c > 25)) return false;
+  if ((r === 2 || r === 16) && (c === 1 || c === 27)) return false;
+  return true;
+}
+function claim(c, r, net) {
+  if (!exists(c, r)) throw Error("範囲外の島指定：" + key(c, r));
+  const prev = islands.get(key(c, r));
+  if (prev && prev !== net) throw Error(`銅箔アイランド衝突 ${key(c, r)}: ${prev} vs ${net}`);
+  islands.set(key(c, r), net);
+}
+function claimRect(c1, r1, c2, r2, net) {
+  for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++)
+    for (let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++)
+      claim(c, r, net);
+}
+function addPad(c, r, net, label) {
+  if (!exists(c, r)) throw Error("存在しない穴：" + key(c, r));
+  if (pads.has(key(c, r))) throw Error("取付穴が重複：" + key(c, r));
+  if (net !== "GND") claim(c, r, net);
+  else if (islands.has(key(c, r))) throw Error(`GNDパッドが非GND島(${islands.get(key(c, r))})上：${key(c, r)}`);
+  const p = { c, r, net, label };
+  pads.set(key(c, r), p);
+  return p;
+}
+function part(ref, value, c1, r1, c2, r2, n1, n2, type = "R") {
+  const s1 = type === "D" ? "A(帯なし)" : type === "E" ? "＋極" : "端子1";
+  const s2 = type === "D" ? "K(帯側)"  : type === "E" ? "－極" : "端子2";
+  const a = addPad(c1, r1, n1, `${ref} ${s1}`);
+  const b = addPad(c2, r2, n2, `${ref} ${s2}`);
+  parts.push({ ref, value, a, b, type });
+}
+
+/* =========================================================================
+ * 1. ESP32-S3 SuperMini（部品面・USB-C上向き、列間隔 6ピッチ = 15.24mm）
+ * ========================================================================= */
+const leftPins  = ["TX", "RX", "GPIO1", "GPIO2", "GPIO3", "4", "5", "6", "7"];
+const rightPins = ["5V", "GND", "3V3", "13", "12", "11", "10", "9", "8"];
+leftPins.forEach((n, i) =>
+  addPad(20, i + 2, n.startsWith("GPIO") ? n : "未使用_" + n, "本体 " + n));
+rightPins.forEach((n, i) =>
+  addPad(26, i + 2, i < 3 ? n : "未使用_" + n, "本体 " + n));
+
+/* =========================================================================
+ * 2. 中央 A (+3.3V_ANA) 銅箔バスレール（行9: 列8〜18 → 列18: 行9〜12 → 行12: 列18〜25）
+ * ========================================================================= */
+claimRect(8, 9, 18, 9, "A");
+claimRect(18, 9, 18, 12, "A");
+claimRect(18, 12, 25, 12, "A");
+
+/* =========================================================================
+ * 3. 電源フィルタ（SuperMini直下：列20〜25・行12〜16）
+ * ========================================================================= */
+part("C2", "100µF", 21, 12, 21, 13, "A",  "GND", "E");
+part("C3", "0.1µF", 23, 12, 23, 13, "A",  "GND", "C");
+part("R1", "10Ω",   25, 12, 25, 16, "A",  "3V3", "R");
+part("C1", "470µF", 20, 16, 22, 16, "5V", "GND", "E");
+
+/* =========================================================================
+ * 4. ADC保護直列抵抗（SuperMini GPIO1/2/3 に銅箔直結・ジャンパー線0本！）
+ * ========================================================================= */
+part("R10", "100Ω", 15, 4, 19, 4, "CH1", "GPIO1", "R");
+part("R14", "100Ω", 15, 5, 19, 5, "B+",  "GPIO2", "R");
+part("R18", "100Ω", 15, 6, 19, 6, "B-",  "GPIO3", "R");
+
+/* =========================================================================
+ * 5. CH1 クランプ＋LPF（列12〜14・行1〜9）→ R10へ銅箔直結
+ * ========================================================================= */
+claimRect(12, 5, 14, 5, "CH1");
+claim(14, 4, "CH1");
+part("D1", "1N5819", 12, 5, 12, 9, "CH1", "A",   "D");
+part("D2", "1N5819", 13, 1, 13, 5, "GND", "CH1", "D");
+part("C6", "470pF",  14, 3, 14, 5, "GND", "CH1", "C");
+
+/* =========================================================================
+ * 6. CH1 入力＋3レンジ（左上：列1〜12・行2〜10）
+ * ========================================================================= */
+addPad(1, 3, "TIP", "J1 入力＋");
+addPad(1, 4, "GND", "J1 GND");
+part("F1", "PPTC", 2, 3, 2, 5, "TIP", "P", "F");
+claimRect(2, 5, 3, 5, "P");
+claimRect(3, 2, 3, 7, "P");
+
+/* Range 1: DC 0〜33V */
+part("R2", "100kΩ", 3, 2, 7,  2, "P",  "DC",  "R");
+claim(8, 2, "DC");
+part("R3", "11kΩ",  8, 2, 12, 2, "DC", "GND", "R");
+
+/* Range 2: AC ±6V */
+part("C4", "2.2µF", 3,  4, 5,  4, "P",   "X",   "C");
+claim(5, 5, "X");
+part("R4", "33kΩ",  5,  5, 9,  5, "X",   "AC1", "R");
+claimRect(9, 5, 11, 5, "AC1");
+claim(10, 4, "AC1");
+part("R5", "22kΩ",  11, 5, 11, 9, "AC1", "A",   "R");
+part("R6", "22kΩ",  10, 4, 6,  4, "AC1", "GND", "R");
+
+/* Range 3: AC ±1.6V */
+part("C5", "2.2µF", 3, 7,  1, 7,  "P",   "Y",   "C");
+claim(1, 8, "Y");
+part("R7", "1kΩ",   1, 8,  5, 8,  "Y",   "AC2", "R");
+claimRect(5, 8, 5, 10, "AC2");
+part("R8", "22kΩ",  5, 9,  9, 9,  "AC2", "A",   "R");
+part("R9", "22kΩ",  5, 10, 1, 10, "AC2", "GND", "R");
+
+/* =========================================================================
+ * 7. CH2 BTL 擬似差動（下半分：列3〜18・行9〜17、非接地！）
+ * ========================================================================= */
+addPad(3, 13, "SP+", "J2 SP＋");
+addPad(3, 15, "SP-", "J2 SP－");
+
+/* CH2+ (B+) 銅箔島：行13・列8〜13 */
+part("R11", "220kΩ", 4,  13, 8,  13, "SP+", "B+",  "R");
+claimRect(8, 13, 13, 13, "B+");
+part("C7",  "470pF", 9,  13, 9,  15, "B+",  "GND", "C");
+part("R12", "22kΩ",  10, 13, 10, 9,  "B+",  "A",   "R");
+part("R13", "22kΩ",  11, 13, 11, 17, "B+",  "GND", "R");
+part("D4",  "1N5819",12, 17, 12, 13, "GND", "B+",  "D");
+part("D3",  "1N5819",13, 13, 13, 9,  "B+",  "A",   "D");
+
+/* CH2- (B-) 銅箔島：行13・列14〜18 */
+claimRect(14, 13, 18, 13, "B-");
+part("R15", "220kΩ", 4,  15, 8,  15, "SP-", "B-",  "R");
+part("R16", "22kΩ",  14, 13, 14, 9,  "B-",  "A",   "R");
+part("D5",  "1N5819",15, 13, 15, 9,  "B-",  "A",   "D");
+part("R17", "22kΩ",  16, 13, 16, 17, "B-",  "GND", "R");
+part("D6",  "1N5819",17, 17, 17, 13, "GND", "B-",  "D");
+part("C8",  "470pF", 18, 13, 18, 15, "B-",  "GND", "C");
+
+/* =========================================================================
+ * 8. SW1 ロータリースイッチ引出し（左下：列3〜6・行17）
+ * ========================================================================= */
+["DC", "AC1", "AC2", "CH1"].forEach((n, i) =>
+  addPad(3 + i, 17, n, i === 3 ? "SW1 COM引出し" : "SW1 " + n + "引出し"));
+
+/* =========================================================================
+ * 最小切断点計算：異なるネット（未指定＝GND）が隣接する境界のみ切断
+ * ========================================================================= */
+const cellNet = (c, r) => islands.get(key(c, r)) || "GND";
+const cuts = [];
+const cutSet = new Set();
+for (let r = 1; r <= 17; r++) {
+  for (let c = 1; c <= 27; c++) {
+    if (!exists(c, r)) continue;
+    for (const [dc, dr] of [[1, 0], [0, 1]]) {
+      if (!exists(c + dc, r + dr)) continue;
+      if (cellNet(c, r) !== cellNet(c + dc, r + dr)) {
+        cuts.push({ c: c + dc / 2, r: r + dr / 2, dc, dr });
+        cutSet.add(`${c},${r}-${c + dc},${r + dr}`);
+        cutSet.add(`${c + dc},${r + dr}-${c},${r}`);
+      }
+    }
+  }
+}
+
+/* =========================================================================
+ * BFS 連結成分解析：短絡0件を数学的に検証し、別島同士のみ最小絶縁線を生成
+ * ========================================================================= */
+const compId = new Map();
+let nextComp = 0;
+for (let r = 1; r <= 17; r++) {
+  for (let c = 1; c <= 27; c++) {
+    if (!exists(c, r) || compId.has(key(c, r))) continue;
+    const cid = nextComp++;
+    const q = [[c, r]];
+    compId.set(key(c, r), cid);
+    const netsHere = new Set();
+    while (q.length) {
+      const [cc, rr] = q.shift();
+      const p = pads.get(key(cc, rr));
+      if (p) netsHere.add(p.net);
+      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nc = cc + dc, nr = rr + dr;
+        if (!exists(nc, nr) || compId.has(key(nc, nr))) continue;
+        if (cutSet.has(`${cc},${rr}-${nc},${nr}`)) continue;
+        compId.set(key(nc, nr), cid);
+        q.push([nc, nr]);
+      }
+    }
+    if (netsHere.size > 1) throw Error("短絡検出: " + [...netsHere].join(", "));
+  }
+}
+
+const netComps = new Map();
+for (const p of pads.values()) {
+  if (p.net.startsWith("未使用")) continue;
+  const cid = compId.get(key(p.c, p.r));
+  if (!netComps.has(p.net)) netComps.set(p.net, new Map());
+  if (!netComps.get(p.net).has(cid)) netComps.get(p.net).set(cid, []);
+  netComps.get(p.net).get(cid).push(p);
+}
+
+const wires = [];
+for (const [net, cmap] of netComps) {
+  const list = [...cmap.values()];
+  if (list.length <= 1) continue;
+  const joined = [list[0]], rest = list.slice(1);
+  while (rest.length) {
+    let best = null;
+    joined.forEach(gA => gA.forEach(a => rest.forEach((gB, bi) => gB.forEach(b => {
+      const d = (a.c - b.c) ** 2 + (a.r - b.r) ** 2;
+      if (!best || d < best.d) best = { a, b, bi, d };
+    }))));
+    wires.push({ net, a: best.a, b: best.b });
+    joined.push(rest.splice(best.bi, 1)[0]);
+  }
+}
+
+/* 連続直線カット本数を集計（作業目安） */
+const hRuns = new Set(), vRuns = new Set();
+cuts.forEach(e => {
+  if (e.dr) hRuns.add(e.r); // horizontal cut line (between rows)
+  else vRuns.add(e.c);      // vertical cut line (between cols)
+});
+
+const colors = {
+  "5V": "#d52525", "3V3": "#df7418", "A": "#c0392b", "GND": "#20252a",
+  "TIP": "#ad6800", "P": "#ad6800", "DC": "#275bca",
+  "X": "#008793", "Y": "#00735a", "AC1": "#008793", "AC2": "#00735a",
+  "CH1": "#167d39", "GPIO1": "#167d39",
+  "SP+": "#2465c2", "B+": "#2465c2", "GPIO2": "#2465c2",
+  "SP-": "#8643ac", "B-": "#8643ac", "GPIO3": "#8643ac"
+};
+
+const netNames = [...netComps.keys()];
+$("net").innerHTML = '<option value="全部">全部</option>' +
+  netNames.map(n => `<option>${esc(n)}</option>`).join("");
+$("net").value = "全部";
+
+$("summary").innerHTML =
+  `<b>BFS自動検証OK</b>：短絡 <b>0件</b> ／ 部品 <b>${parts.length}点</b>（92穴・重複0） ／ ` +
+  `追加する絶縁線：<b>たった ${wires.length}本</b>（旧案 61本 → <b>${Math.round((1 - wires.length / 61) * 100)}%削減</b>） ／ ` +
+  `銅箔カット：<b>裏面のみ ${cuts.length}ブリッジ</b>（旧案 両面602か所 → 片面直線カットで大幅削減）`;
+
+$("partsList").innerHTML = parts.map(p =>
+  `<li><b>${p.ref} ${p.value}</b>：
+   ${esc(p.a.label)}［${address(p.a)} → ${esc(p.a.net)}］ ／
+   ${esc(p.b.label)}［${address(p.b)} → ${esc(p.b.net)}］</li>`).join("");
+
+let currentSvg = "";
+function render() {
+  const mode = $("view").value, selected = $("net").value;
+  const mirrored = mode === "back" || mode === "cutBack";
+  const cutting = mode === "cutTop" || mode === "cutBack";
+  const xx = c => ox + ((mirrored ? 28 - c : c) - 1) * pitch;
+  const yy = r => oy + (r - 1) * pitch;
+  const s = [];
+  const line = (x1, y1, x2, y2, color, width = 2) =>
+    s.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${width}" stroke-linecap="round"/>`);
+  const rect = (x, y, w, h, fill, stroke = "#456", radius = 4) =>
+    s.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${radius}" fill="${fill}" stroke="${stroke}"/>`);
+  const circle = (x, y, r, fill, stroke = "#456") =>
+    s.push(`<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${stroke}"/>`);
+  const text = (x, y, t, size = 13, color = "#203040", anchor = "middle") =>
+    s.push(`<text x="${x}" y="${y}" font-size="${size}" fill="${color}" text-anchor="${anchor}">${esc(t)}</text>`);
+
+  s.push(`<svg xmlns="http://www.w3.org/2000/svg" width="960" height="760" viewBox="0 0 960 760" font-family="Meiryo, sans-serif">`);
+  rect(0, 0, 960, 760, "white", "white", 0);
+
+  const title = {
+    top: "部品面（USB-C上向き）：GNDプレーン＋銅箔アイランド最適化版",
+    back: "裏面配線（左右反転済み）：絶縁線はたった " + wires.length + " 本",
+    cutBack: "切断図・裏面（左右反転済み）：109694は片面なので裏面のみ加工",
+    cutTop: "切断図・部品面透視（参考）：銅箔アイランド配置確認用"
+  }[mode];
+  text(35, 36, title, 21, "#203040", "start");
+  text(35, 62, "秋月 109694 (片面十字配線 27x17) 最適化版 ／ 穴番号基準 ／ 実寸ではありません", 14, "#b13225", "start");
+  text(35, 86, cutting
+    ? "赤線の箇所だけ裏面銅箔を切断。薄色の背景領域はすべてGNDプレーンとして残します。"
+    : "色付き銅箔アイランド同士は基板銅箔で直結済み。実線（" + wires.length + "本）のみ絶縁線で接続します。",
+    13.5, "#203040", "start");
+
+  /* 基板外形 */
+  rect(40, 105, 850, 555, "#dcebd7", "#65865e", 8);
+  [[1, 1], [27, 1], [1, 17], [27, 17]].forEach(([c, r]) =>
+    circle(xx(c), yy(r), 15, "white", "#91a88c"));
+
+  for (let c = 1; c <= 27; c++) text(xx(c), 123, c, 11);
+  for (let r = 1; r <= 17; r++) text(28, yy(r) + 4, r, 11);
+
+  /* 銅箔アイランドのハイライト（切断図・裏面図で視認性アップ） */
+  if (mode !== "top") {
+    for (let r = 1; r <= 17; r++) {
+      for (let c = 1; c <= 27; c++) {
+        if (!exists(c, r)) continue;
+        const cn = cellNet(c, r);
+        if (cn !== "GND") {
+          const col = cn.startsWith("未使用") ? "#cfd6d0" : (colors[cn] || "#789");
+          const op = (selected === "全部" || selected === cn) ? "0.22" : "0.06";
+          s.push(`<rect x="${xx(c) - 13}" y="${yy(r) - 13}" width="26" height="26" rx="4" fill="${col}" fill-opacity="${op}" stroke="none"/>`);
+        }
+        if (cutting) {
+          if (exists(c + 1, r) && !cutSet.has(`${c},${r}-${c + 1},${r}`))
+            line(xx(c), yy(r), xx(c + 1), yy(r), cn === "GND" ? "#9aab91" : (colors[cn] || "#567"), cn === "GND" ? 1.5 : 3);
+          if (exists(c, r + 1) && !cutSet.has(`${c},${r}-${c},${r + 1}`))
+            line(xx(c), yy(r), xx(c), yy(r + 1), cn === "GND" ? "#9aab91" : (colors[cn] || "#567"), cn === "GND" ? 1.5 : 3);
+        }
+      }
+    }
+  }
+
+  for (let r = 1; r <= 17; r++)
+    for (let c = 1; c <= 27; c++)
+      if (exists(c, r)) circle(xx(c), yy(r), 3.8, "#f8fbf5", "#9aaa91");
+
+  if (mode === "top") {
+    /* A (+3.3V_ANA) 銅箔バスを薄赤で表示 */
+    for (const [k, net] of islands) {
+      if (net === "A") {
+        const [c, r] = k.split(",").map(Number);
+        s.push(`<rect x="${xx(c) - 11}" y="${yy(r) - 11}" width="22" height="22" rx="3" fill="#c0392b" fill-opacity="0.14"/>`);
+      }
+    }
+    text(xx(13), yy(9) - 16, "A (+3.3V_ANA) 中央バス", 11, "#a62a20");
+
+    /* SuperMini本体 */
+    rect(xx(20) - 12, yy(2) - 12, 204, 264, "#29353d", "#17232b", 7);
+    rect(xx(23) - 42, yy(2) - 39, 84, 40, "#d4dce2", "#687985", 7);
+    text(xx(23), yy(2) - 14, "USB-C", 14);
+    text(xx(23), yy(6.8), "ESP32-S3", 16, "white");
+    text(xx(23), yy(7.8), "SuperMini", 15, "white");
+    rect(xx(22), yy(10) - 8, 60, 16, "#be4a3c", "#8e302b", 2);
+    leftPins.forEach((n, i) => text(xx(20) + 13, yy(i + 2) + 4, n, 11.5, "white", "start"));
+    rightPins.forEach((n, i) => text(xx(26) - 13, yy(i + 2) + 4, n, 11.5, "white", "end"));
+
+    /* 全33部品（水平・垂直両対応） */
+    parts.forEach(p => {
+      const x1 = xx(p.a.c), y1 = yy(p.a.r), x2 = xx(p.b.c), y2 = yy(p.b.r);
+      const horiz = (p.a.r === p.b.r);
+      const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+      const len = Math.hypot(x2 - x1, y2 - y1);
+      line(x1, y1, x2, y2, "#65717a", 3);
+
+      if (p.type === "E") {
+        const rad = p.ref === "C1" ? 36 : 26;
+        circle(mx, my, rad, "#d4e0ed", "#42617b");
+        text(mx, my - 4, p.ref, 13);
+        text(mx, my + 12, p.value, 11);
+        text(x1 + (horiz ? 0 : -14), y1 + (horiz ? -14 : 4), "＋", 13, "#b32121");
+        text(x2 + (horiz ? 0 : -14), y2 + (horiz ? -14 : 4), "－", 13);
+      } else if (p.type === "R") {
+        if (horiz) {
+          const bx = Math.min(x1, x2) + 16, bw = Math.max(24, len - 32);
+          rect(bx, my - 9, bw, 18, "#f6edca", "#a58b58", 6);
+          text(mx, my + 4, p.ref + " " + p.value, 10.5);
+        } else {
+          const by = Math.min(y1, y2) + 16, bh = Math.max(24, len - 32);
+          rect(mx - 9, by, 18, bh, "#f6edca", "#a58b58", 6);
+          s.push(`<text x="${mx}" y="${my}" font-size="10.5" fill="#203040" text-anchor="middle" dominant-baseline="central" transform="rotate(-90 ${mx} ${my})">${esc(p.ref + " " + p.value)}</text>`);
+        }
+      } else if (p.type === "D") {
+        if (horiz) {
+          const bx = Math.min(x1, x2) + 18, bw = Math.max(24, len - 36);
+          rect(bx, my - 10, bw, 20, "#25313a", "#172128", 4);
+          const kx = x2 > x1 ? bx + bw - 8 : bx;
+          rect(kx, my - 9, 8, 18, "#d8e0e4", "#d8e0e4", 0);
+          text(mx, my + 4, p.ref, 11, "white");
+        } else {
+          const by = Math.min(y1, y2) + 18, bh = Math.max(24, len - 36);
+          rect(mx - 10, by, 20, bh, "#25313a", "#172128", 4);
+          const ky = y2 > y1 ? by + bh - 8 : by;
+          rect(mx - 9, ky, 18, 8, "#d8e0e4", "#d8e0e4", 0);
+          s.push(`<text x="${mx}" y="${my}" font-size="11" fill="white" text-anchor="middle" dominant-baseline="central" transform="rotate(-90 ${mx} ${my})">${esc(p.ref)}</text>`);
+        }
+      } else {
+        const fill = p.type === "F" ? "#e7b872" : "#b8d6ed";
+        if (horiz) {
+          const bx = Math.min(x1, x2) + 7, bw = Math.max(16, len - 14);
+          rect(bx, my - 8, bw, 16, fill, "#5e7e91", 4);
+          text(mx, my + 4, p.ref, 10.5);
+        } else {
+          const by = Math.min(y1, y2) + 7, bh = Math.max(16, len - 14);
+          rect(mx - 8, by, 16, bh, fill, "#5e7e91", 4);
+          s.push(`<text x="${mx}" y="${my}" font-size="10" fill="#203040" text-anchor="middle" dominant-baseline="central" transform="rotate(-90 ${mx} ${my})">${esc(p.ref)}</text>`);
+        }
+      }
+    });
+
+    text(xx(1), yy(2) + 4, "J1", 12);
+    text(xx(1) - 10, yy(3) + 4, "＋", 12, "#ad6800", "end");
+    text(xx(1) - 10, yy(4) + 4, "G", 12, "#20252a", "end");
+    text(xx(2), yy(13) + 4, "J2 SP+", 11, "#2465c2", "end");
+    text(xx(2), yy(15) + 4, "J2 SP-", 11, "#8643ac", "end");
+    text(xx(4.5), yy(17) - 14, "SW1 4線引出し", 11);
+    ["DC", "AC1", "AC2", "COM"].forEach((n, i) => text(xx(3 + i), yy(17) + 18, n, 10));
+  }
+
+  if (mode === "back") {
+    wires.forEach(w => {
+      if (selected !== "全部" && w.net !== selected) return;
+      line(xx(w.a.c), yy(w.a.r), xx(w.b.c), yy(w.b.r), colors[w.net] || "#526779", 3.5);
+    });
+  }
+
+  if (cutting) {
+    cuts.forEach(e => {
+      const x = xx(e.c), y = yy(e.r);
+      if (e.dc) line(x, y - 7, x, y + 7, "#df2525", 3.5);
+      else line(x - 7, y, x + 7, y, "#df2525", 3.5);
+    });
+  }
+
+  /* 全使用穴を重ね描画 */
+  for (const p of pads.values()) {
+    const active = selected === "全部" || p.net === selected;
+    const color = p.net.startsWith("未使用") ? "#89918a" : (colors[p.net] || "#526779");
+    s.push(`<g><title>${esc(p.label + "／" + address(p) + "／" + p.net)}</title>`);
+    circle(xx(p.c), yy(p.r), active ? 5 : 3.2, color, "#ffffff");
+    if (mode === "back" && active && selected !== "全部")
+      text(xx(p.c) + 7, yy(p.r) - 7, p.label, 10.5, "#172a3c", "start");
+    s.push("</g>");
+  }
+
+  text(40, 697, "背景（未着色）＝GNDプレーン（0本配線）／ A＝中央の+3.3V_ANA銅箔レール（0本配線）", 13.5, "#203040", "start");
+  text(40, 722, "R10/R14/R18はSuperMini GPIO1/2/3へ銅箔直結 ／ D1〜D6＝1N5819（帯＝K） ／ C4・C5＝無極性50V", 13, "#203040", "start");
+  text(40, 746, "初回は必ず無負荷で 5V・3V3・A・各島 と GND 間の非短絡をテスター確認してから通電してください。", 13, "#b13225", "start");
+  s.push("</svg>");
+
+  currentSvg = s.join("");
+  $("drawing").innerHTML = currentSvg;
+  $("count").textContent =
+    `裏面のみの銅箔カット：${cuts.length}ブリッジ（ほとんどが行・列に沿った連続直線カット）／ 追加絶縁線：${wires.length}本（GND・A・GPIO1〜3・P・X・Y・B+・B-・CH1の大半は銅箔直結）`;
+
+  const shown = wires.filter(w => selected === "全部" || w.net === selected);
+  $("connections").innerHTML = shown.length === 0
+    ? `<p><b>${esc(selected)}</b>：すべて基板銅箔で直結済みのため、<b>追加の絶縁線は不要（0本）</b>です！</p>`
+    : `<p><b>${esc(selected)}</b>：以下の <b>${shown.length}本</b> のみ絶縁線で接続します。</p><ol>` +
+      shown.map(w =>
+        `<li><b>${esc(w.net)}</b>：${esc(w.a.label)}［${address(w.a)}］ ↔ ${esc(w.b.label)}［${address(w.b)}］</li>`).join("") +
+      "</ol>";
+}
+
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+$("saveSvg").onclick = () => download(
+  new Blob([currentSvg], { type: "image/svg+xml;charset=utf-8" }),
+  "C109694_最適化実装図_" + $("view").value + ".svg");
+
+$("savePng").onclick = () => {
+  const blob = new Blob([currentSvg], { type: "image/svg+xml;charset=utf-8" });
+  const url = URL.createObjectURL(blob), image = new Image();
+  const name = "C109694_最適化実装図_" + $("view").value + ".png";
+  image.onload = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1920; canvas.height = 1520;
+    canvas.getContext("2d").drawImage(image, 0, 0, 1920, 1520);
+    URL.revokeObjectURL(url);
+    canvas.toBlob(b => { if (b) download(b, name); }, "image/png");
+  };
+  image.onerror = () => URL.revokeObjectURL(url);
+  image.src = url;
+};
+$("view").onchange = render;
+$("net").onchange = render;
+render();
+</script>
+</html>
