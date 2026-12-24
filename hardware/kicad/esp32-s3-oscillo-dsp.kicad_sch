@@ -7,7 +7,7 @@
 	(title_block
 		(title "ESP32-S3 Edge DSP Passive AFE")
 		(date "2026-12-15")
-		(rev "v1.1")
+		(rev "v1.2")
 		(company "amekusa03 / esp32-s3-oscillo-dsp")
 		(comment 1 "Op-amp-less passive divider + Schottky clamp + software pseudo-differential")
 		(comment 2 "Powered by isolated USB 5V (4x AA alkaline battery pack) + Wi-Fi SoftAP")
@@ -2235,7 +2235,7 @@
 			)
 		)
 	)
-	(text "2. CH1 PASSIVE AFE (POWER DC 0-33V / LINE AC +-6V / HIGH SENS AC +-1.6V)" (exclude_from_sim no) (at 22.86 53.34 0)
+	(text "2. CH1 PASSIVE AFE (POWER DC 0-36V / LINE AC +-6V / HIGH SENS AC +-1.6V)" (exclude_from_sim no) (at 22.86 53.34 0)
 		(effects (font (size 2.00 2.00) (bold yes)) (justify left top))
 		(uuid "c0a2854d-1c4b-5adc-932b-d79a43cfb30c")
 	)
@@ -2346,9 +2346,9 @@
 			)
 		)
 	)
-	(text "DC 0~33V" (exclude_from_sim no) (at 55.88 60.50 0)
+	(text "DC 0~36V" (exclude_from_sim no) (at 55.88 60.50 0)
 		(effects (font (size 1.27 1.27)) (justify left top))
-		(uuid "75a0ddf5-aae2-57c2-b59b-05ed5b4519eb")
+		(uuid "841a0fef-d8b8-584d-8378-c2299bba6bd2")
 	)
 	(symbol
 		(lib_id "Device:R")
@@ -2399,7 +2399,7 @@
 			(at 84.28 71.12 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "11k 1%"
+		(property "Value" "10k 1%"
 			(at 84.28 73.66 0)
 			(effects (font (size 1.27 1.27)))
 		)
