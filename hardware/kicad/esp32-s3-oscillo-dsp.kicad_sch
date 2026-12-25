@@ -7,7 +7,7 @@
 	(title_block
 		(title "ESP32-S3 Edge DSP Passive AFE")
 		(date "2026-12-15")
-		(rev "v1.2")
+		(rev "v1.3")
 		(company "amekusa03 / esp32-s3-oscillo-dsp")
 		(comment 1 "Op-amp-less passive divider + Schottky clamp + software pseudo-differential")
 		(comment 2 "Powered by isolated USB 5V (4x AA alkaline battery pack) + Wi-Fi SoftAP")
@@ -2235,7 +2235,7 @@
 			)
 		)
 	)
-	(text "2. CH1 PASSIVE AFE (POWER DC 0-36V / LINE AC +-6V / HIGH SENS AC +-1.6V)" (exclude_from_sim no) (at 22.86 53.34 0)
+	(text "2. CH1 PASSIVE AFE (POWER DC 0-36V / LINE AC +-8.5V / HIGH SENS AC +-1.6V)" (exclude_from_sim no) (at 22.86 53.34 0)
 		(effects (font (size 2.00 2.00) (bold yes)) (justify left top))
 		(uuid "c0a2854d-1c4b-5adc-932b-d79a43cfb30c")
 	)
@@ -2457,9 +2457,9 @@
 			)
 		)
 	)
-	(text "AC +-6V (50V)" (exclude_from_sim no) (at 55.88 83.30 0)
+	(text "AC +-8.5V (50V)" (exclude_from_sim no) (at 55.88 83.30 0)
 		(effects (font (size 1.27 1.27)) (justify left top))
-		(uuid "07a1471c-4fb3-5ed2-b282-11d1cb424b6e")
+		(uuid "87f1d716-250c-5cfa-8d57-d29c31408ca4")
 	)
 	(symbol
 		(lib_id "Device:C")
@@ -2510,7 +2510,7 @@
 			(at 78.74 85.90 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "33k 1%"
+		(property "Value" "47k 1%"
 			(at 78.74 91.90 0)
 			(effects (font (size 1.27 1.27)))
 		)
@@ -2546,7 +2546,7 @@
 			(at 99.52 80.01 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "22k 1%"
+		(property "Value" "20k 1%"
 			(at 99.52 82.55 0)
 			(effects (font (size 1.27 1.27)))
 		)
@@ -2586,7 +2586,7 @@
 			(at 99.52 95.25 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "22k 1%"
+		(property "Value" "20k 1%"
 			(at 99.52 97.79 0)
 			(effects (font (size 1.27 1.27)))
 		)
@@ -2733,7 +2733,7 @@
 			(at 109.68 102.87 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "22k 1%"
+		(property "Value" "20k 1%"
 			(at 109.68 105.41 0)
 			(effects (font (size 1.27 1.27)))
 		)
@@ -2773,7 +2773,7 @@
 			(at 109.68 118.11 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "22k 1%"
+		(property "Value" "20k 1%"
 			(at 109.68 120.65 0)
 			(effects (font (size 1.27 1.27)))
 		)
@@ -3188,7 +3188,7 @@
 			(at 76.66 146.05 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "22k 1%"
+		(property "Value" "20k 1%"
 			(at 76.66 148.59 0)
 			(effects (font (size 1.27 1.27)))
 		)
@@ -3228,7 +3228,7 @@
 			(at 76.66 161.29 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "22k 1%"
+		(property "Value" "20k 1%"
 			(at 76.66 163.83 0)
 			(effects (font (size 1.27 1.27)))
 		)
@@ -3557,7 +3557,7 @@
 			(at 76.66 176.53 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "22k 1%"
+		(property "Value" "20k 1%"
 			(at 76.66 179.07 0)
 			(effects (font (size 1.27 1.27)))
 		)
@@ -3597,7 +3597,7 @@
 			(at 76.66 191.77 0)
 			(effects (font (size 1.27 1.27)))
 		)
-		(property "Value" "22k 1%"
+		(property "Value" "20k 1%"
 			(at 76.66 194.31 0)
 			(effects (font (size 1.27 1.27)))
 		)
@@ -4038,7 +4038,7 @@
 		(effects (font (size 1.27 1.27)) (justify left bottom))
 		(uuid "a8958788-4413-5680-97c4-073e07c24934")
 	)
-	(text "Pin Mapping (ESP32-S3 N16R8):\nPin 1: 5V (USB Battery)\nPin 2: 3V3 (LDO Out)\nPin 3: GND\nPin 4: GPIO1 (ADC1_CH0) - CH1\nPin 5: GPIO2 (ADC1_CH1) - SP+\nPin 6: GPIO3 (ADC1_CH2) - SP-\n\nNOTE: Avoid GPIO33-37 (Octal PSRAM)\nSoftware BTL: V_btl = (V_GPIO2 - V_GPIO3) * 21" (exclude_from_sim no) (at 215.90 106.68 0)
+	(text "Pin Mapping (ESP32-S3 N16R8):\nPin 1: 5V (USB Battery)\nPin 2: 3V3 (LDO Out)\nPin 3: GND\nPin 4: GPIO1 (ADC1_CH0) - CH1\nPin 5: GPIO2 (ADC1_CH1) - SP+\nPin 6: GPIO3 (ADC1_CH2) - SP-\n\nNOTE: Avoid GPIO33-37 (Octal PSRAM)\nSoftware BTL: V_btl = (V_GPIO2 - V_GPIO3) * 23" (exclude_from_sim no) (at 215.90 106.68 0)
 		(effects (font (size 1.40 1.40)) (justify left top))
 		(uuid "2a83db50-12a8-569b-b1e2-b27422045c1a")
 	)

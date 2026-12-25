@@ -22,8 +22,8 @@ extern "C" {
 // Samples per channel per frame (power of 2 for downstream FFT in Issue #4)
 #define ADC_FRAME_SAMPLES         512
 
-// Passive BTL divider ratio: 22k||22k = 11k, 220k + 11k = 231k => 231/11 = 21.0
-#define ADC_BTL_DIVIDER_SCALE     21.0f
+// Passive BTL divider ratio: 20k||20k = 10k, 220k + 10k = 230k => 230/10 = 23.0
+#define ADC_BTL_DIVIDER_SCALE     23.0f
 
 // ADC saturation / clipping thresholds in mV (12 dB attenuation linear window)
 #define ADC_CLIP_LOW_MV           150

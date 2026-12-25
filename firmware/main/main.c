@@ -154,7 +154,7 @@ void app_main(void)
             if (frame->has_ch2_btl) {
                 signal_stats_t sb = compute_stats(frame->ch2_btl_mv, frame->count);
                 dsp_fft_compute_1024(s_btl_ring, frame->sample_rate_per_ch_hz, win, &s_fft_btl);
-                ESP_LOGI(TAG, "  CH2 BTL(x21): avg=%.2fV  Vpp=%.2fV  AC_rms=%.2fV%s | FFT1024: peak=%.0fHz (%.1fdBV, %lldus)",
+                ESP_LOGI(TAG, "  CH2 BTL(x23): avg=%.2fV  Vpp=%.2fV  AC_rms=%.2fV%s | FFT1024: peak=%.0fHz (%.1fdBV, %lldus)",
                          sb.avg_mv / 1000.0f, sb.vpp_mv / 1000.0f, sb.ac_rms_mv / 1000.0f,
                          frame->ch2_clipped ? " [CLIP!]" : "",
                          s_fft_btl.peak_freq_hz, s_fft_btl.peak_dbv,
