@@ -55,6 +55,7 @@ static SemaphoreHandle_t s_ctrl_mutex = NULL;
 
 static adc_sampler_mode_t s_mode = ADC_MODE_3CH_ALL;
 static volatile float s_btl_gain_ratio = 1.0f;
+static volatile float s_btl_offset_mv = 0.0f;
 static volatile bool s_running = false;
 static uint32_t s_frame_seq = 0;
 
@@ -143,6 +144,8 @@ static void adc_sampler_task(void *arg)
     uint16_t idx_ch1 = 0;
     uint16_t idx_ch2p = 0;
     uint16_t idx_ch2m = 0;
+    uint16_t clip_cnt_ch1 = 0;
+    uint16_t clip_cnt_ch2 = 0;
 
     adc_frame_t *cur = &s_frame_pool[s_pool_idx];
     memset(cur, 0, sizeof(*cur));
@@ -167,6 +170,7 @@ static void adc_sampler_task(void *arg)
         const bool want_ch1 = (mode == ADC_MODE_1CH_FAST || mode == ADC_MODE_3CH_ALL);
         const bool want_ch2 = (mode == ADC_MODE_2CH_BTL || mode == ADC_MODE_3CH_ALL);
         const float btl_ratio = s_btl_gain_ratio;
+        const float btl_offset = s_btl_offset_mv;
 
         for (uint32_t offset = 0; offset + SOC_ADC_DIGI_DATA_BYTES_PER_CONV <= out_len;
              offset += SOC_ADC_DIGI_DATA_BYTES_PER_CONV) {
@@ -183,16 +187,19 @@ static void adc_sampler_task(void *arg)
                 cur->ch1_mv[idx_ch1++] = mv;
                 if (clipped) {
                     cur->ch1_clipped = true;
+                    clip_cnt_ch1++;
                 }
             } else if (ch == ADC_SAMPLER_CH2P_CHANNEL && want_ch2 && idx_ch2p < ADC_FRAME_SAMPLES) {
                 cur->ch2p_mv[idx_ch2p++] = mv;
                 if (clipped) {
                     cur->ch2_clipped = true;
+                    clip_cnt_ch2++;
                 }
             } else if (ch == ADC_SAMPLER_CH2M_CHANNEL && want_ch2 && idx_ch2m < ADC_FRAME_SAMPLES) {
                 cur->ch2m_mv[idx_ch2m++] = mv;
                 if (clipped) {
                     cur->ch2_clipped = true;
+                    clip_cnt_ch2++;
                 }
             }
 
@@ -207,10 +214,12 @@ static void adc_sampler_task(void *arg)
                 cur->count = ADC_FRAME_SAMPLES;
                 cur->has_ch1 = want_ch1;
                 cur->has_ch2_btl = want_ch2;
+                cur->ch1_clip_pct = ((float)clip_cnt_ch1 * 100.0f) / (float)ADC_FRAME_SAMPLES;
+                cur->ch2_clip_pct = ((float)clip_cnt_ch2 * 100.0f) / (float)(ADC_FRAME_SAMPLES * 2);
 
                 if (want_ch2) {
                     for (uint16_t i = 0; i < ADC_FRAME_SAMPLES; i++) {
-                        cur->ch2_btl_mv[i] = (cur->ch2p_mv[i] - cur->ch2m_mv[i] * btl_ratio) * ADC_BTL_DIVIDER_SCALE;
+                        cur->ch2_btl_mv[i] = ((cur->ch2p_mv[i] - cur->ch2m_mv[i] * btl_ratio) * ADC_BTL_DIVIDER_SCALE) - btl_offset;
                     }
                 }
 
@@ -228,6 +237,7 @@ static void adc_sampler_task(void *arg)
                 cur->ch1_clipped = false;
                 cur->ch2_clipped = false;
                 idx_ch1 = idx_ch2p = idx_ch2m = 0;
+                clip_cnt_ch1 = clip_cnt_ch2 = 0;
             }
         }
     }
@@ -344,6 +354,16 @@ void adc_sampler_set_btl_gain_ratio(float ratio)
     if (ratio > 0.5f && ratio < 2.0f) {
         s_btl_gain_ratio = ratio;
     }
+}
+
+void adc_sampler_set_btl_offset_mv(float offset_mv)
+{
+    s_btl_offset_mv = offset_mv;
+}
+
+float adc_sampler_get_btl_offset_mv(void)
+{
+    return s_btl_offset_mv;
 }
 
 const char *adc_sampler_mode_name(adc_sampler_mode_t mode)

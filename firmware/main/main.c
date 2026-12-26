@@ -13,6 +13,7 @@ static const char *TAG = "app_main";
 
 static volatile dsp_window_t s_fft_window = DSP_WINDOW_HANN;
 static volatile bool s_run_bench_req = false;
+static volatile bool s_zero_btl_req = false;
 
 // 2 x 512-sample accumulation buffers for 1024-pt real-time FFT
 static float s_ch1_ring[DSP_FFT_RT_SIZE];
@@ -62,7 +63,7 @@ static signal_stats_t compute_stats(const float *buf, uint16_t n)
 
 static void console_mode_task(void *arg)
 {
-    ESP_LOGI(TAG, "Console commands: '1'=1ch 80kSPS, '2'=2ch BTL, '3'=3ch, 'w'=Hann/Blackman, 'b'=FFT benchmark");
+    ESP_LOGI(TAG, "Console: '1'=1ch 80k, '2'=2ch BTL, '3'=3ch, 'w'=Hann/Blackman, 'z'=Zero BTL, 'b'=Bench+THD test");
     while (true) {
         int c = fgetc(stdin);
         if (c == '1') {
@@ -74,6 +75,8 @@ static void console_mode_task(void *arg)
         } else if (c == 'w' || c == 'W') {
             s_fft_window = (s_fft_window == DSP_WINDOW_HANN) ? DSP_WINDOW_BLACKMAN : DSP_WINDOW_HANN;
             ESP_LOGI(TAG, "FFT window switched to: %s", dsp_fft_window_name(s_fft_window));
+        } else if (c == 'z' || c == 'Z') {
+            s_zero_btl_req = true;
         } else if (c == 'b' || c == 'B') {
             s_run_bench_req = true;
         }
@@ -83,10 +86,11 @@ static void console_mode_task(void *arg)
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "=== esp32-s3-oscillo-dsp (Issue #3 + #4: GDMA ADC + esp-dsp PIE SIMD FFT) ===");
+    ESP_LOGI(TAG, "=== esp32-s3-oscillo-dsp (Issue #3+#4+#5: GDMA + PIE SIMD FFT + THD+N) ===");
 
     ESP_ERROR_CHECK(dsp_fft_init());
     dsp_fft_run_benchmark();
+    dsp_fft_run_thd_self_test();
 
     adc_sampler_config_t cfg = {
         .initial_mode = ADC_MODE_3CH_ALL,
@@ -110,6 +114,7 @@ void app_main(void)
         if (s_run_bench_req) {
             s_run_bench_req = false;
             dsp_fft_run_benchmark();
+            dsp_fft_run_thd_self_test();
         }
 
         adc_frame_t *frame = NULL;
@@ -117,6 +122,14 @@ void app_main(void)
             continue;
         }
         frames_in_window++;
+
+        if (s_zero_btl_req && frame->has_ch2_btl) {
+            s_zero_btl_req = false;
+            signal_stats_t sb = compute_stats(frame->ch2_btl_mv, frame->count);
+            float new_off = adc_sampler_get_btl_offset_mv() + sb.avg_mv;
+            adc_sampler_set_btl_offset_mv(new_off);
+            ESP_LOGI(TAG, "BTL Zero-offset calibrated: %.2f V", new_off / 1000.0f);
+        }
 
         // Stitch two 512-sample frames into 1024-sample FFT buffer
         const size_t offset = (size_t)half_idx * ADC_FRAME_SAMPLES;
@@ -145,20 +158,30 @@ void app_main(void)
             if (frame->has_ch1) {
                 signal_stats_t s1 = compute_stats(frame->ch1_mv, frame->count);
                 dsp_fft_compute_1024(s_ch1_ring, frame->sample_rate_per_ch_hz, win, &s_fft_ch1);
-                ESP_LOGI(TAG, "  CH1 (GPIO1): avg=%.1fmV  Vpp=%.1fmV  AC_rms=%.1fmV%s | FFT1024: peak=%.0fHz (%.1fdBV, floor=%.1fdBV, %lldus)",
-                         s1.avg_mv, s1.vpp_mv, s1.ac_rms_mv,
-                         frame->ch1_clipped ? " [CLIP!]" : "",
-                         s_fft_ch1.peak_freq_hz, s_fft_ch1.peak_dbv, s_fft_ch1.noise_floor_dbv,
-                         (long long)s_fft_ch1.elapsed_us);
+                if (s_fft_ch1.thd_valid) {
+                    ESP_LOGI(TAG, "  CH1 (GPIO1): avg=%.1fmV Vpp=%.1fmV rms=%.1fmV clip=%.1f%% | f1=%.1fHz (%.1fdBV) THD=%.2f%% THD+N=%.2f%% (%lldus)",
+                             s1.avg_mv, s1.vpp_mv, s1.ac_rms_mv, frame->ch1_clip_pct,
+                             s_fft_ch1.peak_freq_hz, s_fft_ch1.peak_dbv,
+                             s_fft_ch1.thd_pct, s_fft_ch1.thd_n_pct, (long long)s_fft_ch1.elapsed_us);
+                } else {
+                    ESP_LOGI(TAG, "  CH1 (GPIO1): avg=%.1fmV Vpp=%.1fmV rms=%.1fmV clip=%.1f%% | peak=%.0fHz (%.1fdBV, no tone) (%lldus)",
+                             s1.avg_mv, s1.vpp_mv, s1.ac_rms_mv, frame->ch1_clip_pct,
+                             s_fft_ch1.peak_freq_hz, s_fft_ch1.peak_dbv, (long long)s_fft_ch1.elapsed_us);
+                }
             }
             if (frame->has_ch2_btl) {
                 signal_stats_t sb = compute_stats(frame->ch2_btl_mv, frame->count);
                 dsp_fft_compute_1024(s_btl_ring, frame->sample_rate_per_ch_hz, win, &s_fft_btl);
-                ESP_LOGI(TAG, "  CH2 BTL(x23): avg=%.2fV  Vpp=%.2fV  AC_rms=%.2fV%s | FFT1024: peak=%.0fHz (%.1fdBV, %lldus)",
-                         sb.avg_mv / 1000.0f, sb.vpp_mv / 1000.0f, sb.ac_rms_mv / 1000.0f,
-                         frame->ch2_clipped ? " [CLIP!]" : "",
-                         s_fft_btl.peak_freq_hz, s_fft_btl.peak_dbv,
-                         (long long)s_fft_btl.elapsed_us);
+                if (s_fft_btl.thd_valid) {
+                    ESP_LOGI(TAG, "  CH2 BTL(x23): avg=%.2fV Vpp=%.2fV rms=%.2fV clip=%.1f%% | f1=%.1fHz (%.1fdBV) THD=%.2f%% THD+N=%.2f%% (%lldus)",
+                             sb.avg_mv / 1000.0f, sb.vpp_mv / 1000.0f, sb.ac_rms_mv / 1000.0f, frame->ch2_clip_pct,
+                             s_fft_btl.peak_freq_hz, s_fft_btl.peak_dbv,
+                             s_fft_btl.thd_pct, s_fft_btl.thd_n_pct, (long long)s_fft_btl.elapsed_us);
+                } else {
+                    ESP_LOGI(TAG, "  CH2 BTL(x23): avg=%.2fV Vpp=%.2fV rms=%.2fV clip=%.1f%% | peak=%.0fHz (%.1fdBV, no tone) (%lldus)",
+                             sb.avg_mv / 1000.0f, sb.vpp_mv / 1000.0f, sb.ac_rms_mv / 1000.0f, frame->ch2_clip_pct,
+                             s_fft_btl.peak_freq_hz, s_fft_btl.peak_dbv, (long long)s_fft_btl.elapsed_us);
+                }
             }
 
             last_log_us = now_us;

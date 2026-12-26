@@ -46,6 +46,8 @@ typedef struct {
     bool has_ch2_btl;
     bool ch1_clipped;
     bool ch2_clipped;
+    float ch1_clip_pct;
+    float ch2_clip_pct;
 
     // Calibrated millivolts at ADC pins (0..3300 mV)
     float ch1_mv[ADC_FRAME_SAMPLES];
@@ -70,6 +72,8 @@ esp_err_t adc_sampler_stop(void);
 esp_err_t adc_sampler_set_mode(adc_sampler_mode_t mode);
 adc_sampler_mode_t adc_sampler_get_mode(void);
 void adc_sampler_set_btl_gain_ratio(float ratio);
+void adc_sampler_set_btl_offset_mv(float offset_mv);
+float adc_sampler_get_btl_offset_mv(void);
 const char *adc_sampler_mode_name(adc_sampler_mode_t mode);
 
 #ifdef __cplusplus
