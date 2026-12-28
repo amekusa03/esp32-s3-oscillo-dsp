@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>ESP32-S3 Edge DSP Scope</title>
+<style>
+  :root {
+    --bg: #0e141b; --card: #161f2a; --line: #263445; --txt: #e6eef7; --muted: #8fa3b8;
+    --ch1: #38bdf8; --ch2: #fbbf24; --fft: #34d399; --warn: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 10px; font-family: system-ui, -apple-system, sans-serif;
+    background: var(--bg); color: var(--txt); font-size: 14px;
+  }
+  .top {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 8px; margin-bottom: 10px;
+  }
+  .title { font-weight: 700; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+  .badge {
+    font-size: 11px; padding: 3px 8px; border-radius: 99px; font-weight: 600;
+    background: #334155; color: #cbd5e1;
+  }
+  .badge.ok { background: #064e3b; color: #6ee7b7; }
+  .badge.err { background: #7f1d1d; color: #fca5a5; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px;
+  }
+  button {
+    background: var(--card); color: var(--txt); border: 1px solid var(--line);
+    border-radius: 8px; padding: 7px 11px; font-size: 13px; cursor: pointer;
+  }
+  button.active { background: #1d4ed8; border-color: #3b82f6; color: #fff; }
+  button.hold { background: #991b1b; border-color: #ef4444; color: #fff; }
+  .metrics {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+    gap: 6px; margin-bottom: 10px;
+  }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 7px 9px;
+  }
+  .card .k { font-size: 11px; color: var(--muted); }
+  .card .v { font-size: 16px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .card .v.warn { color: var(--warn); }
+  .panel {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 8px; margin-bottom: 10px;
+  }
+  .panel-h {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 12px; color: var(--muted); margin-bottom: 6px;
+  }
+  canvas {
+    width: 100%; height: 220px; display: block; background: #090e14;
+    border-radius: 6px; border: 1px solid #1e293b;
+  }
+  @media (min-width: 800px) { canvas { height: 250px; } }
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="title">
+    ESP32-S3 Edge DSP Scope
+    <span id="status" class="badge">CONNECTING</span>
+  </div>
+  <div id="info" style="font-size:12px;color:var(--muted)">-- kSPS | -- fps</div>
+</div>
+
+<div class="bar">
+  <button id="m1" onclick="sendCmd('mode:1')">1CH (80k)</button>
+  <button id="m2" onclick="sendCmd('mode:2')">2CH BTL (40k)</button>
+  <button id="m3" onclick="sendCmd('mode:3')">3CH (27k)</button>
+  <button id="wBtn" onclick="toggleWin()">Win: Hann</button>
+  <button id="chBtn" onclick="toggleCh()">View: CH1</button>
+  <button id="scaleBtn" onclick="toggleScale()">FFT: Log</button>
+  <button onclick="sendCmd('zero:btl')">Zero BTL</button>
+  <button id="holdBtn" onclick="toggleHold()">RUN</button>
+</div>
+
+<div class="metrics">
+  <div class="card"><div class="k">Fundamental f1</div><div class="v" id="vF1">-- Hz</div></div>
+  <div class="card"><div class="k">THD (2nd-5th)</div><div class="v" id="vThd">-- %</div></div>
+  <div class="card"><div class="k">THD+N</div><div class="v" id="vThdn">-- %</div></div>
+  <div class="card"><div class="k">Vpp</div><div class="v" id="vVpp">--</div></div>
+  <div class="card"><div class="k">AC RMS</div><div class="v" id="vRms">--</div></div>
+  <div class="card"><div class="k">DC Avg</div><div class="v" id="vAvg">--</div></div>
+  <div class="card"><div class="k">Clip</div><div class="v" id="vClip">0.0 %</div></div>
+  <div class="card"><div class="k">Onboard FFT</div><div class="v" id="vUs">-- us</div></div>
+</div>
+
+<div class="panel">
+  <div class="panel-h">
+    <span id="waveTitle">Time Domain Waveform</span>
+    <span id="waveSub">-- ms/frame</span>
+  </div>
+  <canvas id="waveCv"></canvas>
+</div>
+
+<div class="panel">
+  <div class="panel-h">
+    <span id="fftTitle">1024-pt PIE SIMD FFT Spectrum</span>
+    <span id="fftSub">0 .. -- kHz</span>
+  </div>
+  <canvas id="fftCv"></canvas>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let ws = null, hold = false, logScale = true, viewCh = "ch1", curWin = "hann";
+let lastData = null, fpsCount = 0, fpsLast = performance.now(), curFps = 0;
+
+function sendCmd(c) {
+  if (ws && ws.readyState === 1) ws.send(c);
+}
+function toggleWin() {
+  curWin = (curWin === "hann") ? "blackman" : "hann";
+  sendCmd("win:" + curWin);
+}
+function toggleCh() {
+  viewCh = (viewCh === "ch1") ? "btl" : "ch1";
+  $("chBtn").textContent = "View: " + (viewCh === "ch1" ? "CH1" : "CH2 BTL");
+  if (lastData) drawAll(lastData);
+}
+function toggleScale() {
+  logScale = !logScale;
+  $("scaleBtn").textContent = "FFT: " + (logScale ? "Log" : "Linear");
+  if (lastData) drawAll(lastData);
+}
+function toggleHold() {
+  hold = !hold;
+  $("holdBtn").textContent = hold ? "HOLD" : "RUN";
+  $("holdBtn").className = hold ? "hold" : "";
+}
+
+function fitCanvas(cv) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+  }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w, h };
+}
+
+function drawGrid(ctx, w, h, nx, ny) {
+  ctx.strokeStyle = "#1b2736";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let i = 1; i < nx; i++) {
+    const x = (w * i) / nx;
+    ctx.moveTo(x, 0); ctx.lineTo(x, h);
+  }
+  for (let j = 1; j < ny; j++) {
+    const y = (h * j) / ny;
+    ctx.moveTo(0, y); ctx.lineTo(w, y);
+  }
+  ctx.stroke();
+}
+
+function drawAll(d) {
+  // Update mode buttons
+  $("m1").className = d.mode === 0 ? "active" : "";
+  $("m2").className = d.mode === 1 ? "active" : "";
+  $("m3").className = d.mode === 2 ? "active" : "";
+  curWin = d.win === 1 ? "blackman" : "hann";
+  $("wBtn").textContent = "Win: " + (d.win === 1 ? "Blackman" : "Hann");
+
+  // Auto-select available channel if active one isn't present in this mode
+  let chKey = viewCh;
+  if (chKey === "ch1" && !d.ch1 && d.btl) chKey = "btl";
+  if (chKey === "btl" && !d.btl && d.ch1) chKey = "ch1";
+  $("chBtn").textContent = "View: " + (chKey === "ch1" ? "CH1" : "CH2 BTL");
+
+  const ch = (chKey === "btl") ? d.btl : d.ch1;
+  if (!ch) return;
+
+  const isBtl = (chKey === "btl");
+  const fmtV = mv => isBtl ? (mv / 1000).toFixed(2) + " V" : mv.toFixed(1) + " mV";
+
+  $("info").textContent = `${(d.fs / 1000).toFixed(1)} kSPS/ch | ${curFps.toFixed(1)} fps`;
+  $("vF1").textContent = ch.f1 > 0 ? ch.f1.toFixed(1) + " Hz" : "-- Hz";
+  $("vThd").textContent = ch.thdOk ? ch.thd.toFixed(2) + " %" : "--";
+  $("vThdn").textContent = ch.thdOk ? ch.thdn.toFixed(2) + " %" : "--";
+  $("vVpp").textContent = fmtV(ch.vpp);
+  $("vRms").textContent = fmtV(ch.rms);
+  $("vAvg").textContent = fmtV(ch.avg);
+  $("vClip").textContent = ch.clip.toFixed(1) + " %";
+  $("vClip").className = "v" + (ch.clip > 0.5 ? " warn" : "");
+  $("vUs").textContent = ch.us + " us";
+
+  // 1. Time-domain waveform
+  const { ctx: wc, w: ww, h: wh } = fitCanvas($("waveCv"));
+  wc.clearRect(0, 0, ww, wh);
+  drawGrid(wc, ww, wh, 8, 4);
+
+  const pts = ch.w || [];
+  if (pts.length > 1) {
+    let minV = pts[0], maxV = pts[0];
+    for (let i = 1; i < pts.length; i++) {
+      if (pts[i] < minV) minV = pts[i];
+      if (pts[i] > maxV) maxV = pts[i];
+    }
+    const span = Math.max(maxV - minV, isBtl ? 1000 : 100);
+    const pad = span * 0.15;
+    const lo = minV - pad, hi = maxV + pad;
+
+    // Midline
+    wc.strokeStyle = "#334155";
+    wc.setLineDash([4, 4]);
+    wc.beginPath(); wc.moveTo(0, wh / 2); wc.lineTo(ww, wh / 2); wc.stroke();
+    wc.setLineDash([]);
+
+    wc.strokeStyle = isBtl ? "#fbbf24" : "#38bdf8";
+    wc.lineWidth = 2;
+    wc.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const x = (i / (pts.length - 1)) * ww;
+      const y = wh - ((pts[i] - lo) / (hi - lo)) * wh;
+      if (i === 0) wc.moveTo(x, y); else wc.lineTo(x, y);
+    }
+    wc.stroke();
+
+    wc.fillStyle = "#94a3b8";
+    wc.font = "11px monospace";
+    wc.fillText(fmtV(hi), 6, 13);
+    wc.fillText(fmtV(lo), 6, wh - 5);
+    const frameMs = (pts.length / d.fs) * 1000;
+    $("waveTitle").textContent = (isBtl ? "CH2 BTL (x23)" : "CH1 (GPIO1)") + " Waveform";
+    $("waveSub").textContent = `${frameMs.toFixed(2)} ms (${pts.length} pts)`;
+  }
+
+  // 2. FFT Spectrum
+  const { ctx: fc, w: fw, h: fh } = fitCanvas($("fftCv"));
+  fc.clearRect(0, 0, fw, fh);
+  drawGrid(fc, fw, fh, 8, 5);
+
+  const bins = ch.f || [];
+  const nyq = d.fs / 2;
+  $("fftSub").textContent = `20 Hz .. ${(nyq / 1000).toFixed(1)} kHz (${logScale ? "Log" : "Linear"})`;
+
+  if (bins.length > 2) {
+    const dbMin = -100, dbMax = 15;
+    const fMin = 20;
+    const freqToX = freq => {
+      if (logScale) {
+        const clamped = Math.max(fMin, Math.min(nyq, freq));
+        return (Math.log10(clamped / fMin) / Math.log10(nyq / fMin)) * fw;
+      }
+      return (freq / nyq) * fw;
+    };
+
+    // dB labels
+    fc.fillStyle = "#64748b";
+    fc.font = "10px monospace";
+    for (let db = 0; db >= -80; db -= 20) {
+      const y = fh - ((db - dbMin) / (dbMax - dbMin)) * fh;
+      fc.fillText(db + "dB", 4, y - 2);
+    }
+    // Freq ticks
+    const ticks = logScale ? [50, 100, 200, 500, 1000, 2000, 5000, 10000] : [2000, 5000, 10000, 15000, 20000, 30000];
+    ticks.forEach(tf => {
+      if (tf < nyq) {
+        const x = freqToX(tf);
+        fc.fillText(tf >= 1000 ? (tf / 1000) + "k" : tf + "", x + 2, fh - 4);
+      }
+    });
+
+    fc.strokeStyle = "#34d399";
+    fc.lineWidth = 1.8;
+    fc.beginPath();
+    let started = false;
+    for (let i = 1; i < bins.length; i++) {
+      const freq = (i / bins.length) * nyq;
+      if (logScale && freq < fMin) continue;
+      const x = freqToX(freq);
+      const db = Math.max(dbMin, Math.min(dbMax, bins[i]));
+      const y = fh - ((db - dbMin) / (dbMax - dbMin)) * fh;
+      if (!started) { fc.moveTo(x, y); started = true; } else fc.lineTo(x, y);
+    }
+    fc.stroke();
+
+    // Peak marker
+    if (ch.f1 >= fMin && ch.f1 < nyq) {
+      const px = freqToX(ch.f1);
+      const py = fh - ((Math.max(dbMin, Math.min(dbMax, ch.pk)) - dbMin) / (dbMax - dbMin)) * fh;
+      fc.fillStyle = "#f87171";
+      fc.beginPath(); fc.arc(px, py, 4, 0, Math.PI * 2); fc.fill();
+      fc.fillText(`${ch.f1.toFixed(0)}Hz (${ch.pk.toFixed(1)}dBV)`, Math.min(px + 6, fw - 120), Math.max(py - 6, 14));
+    }
+  }
+}
+
+function connectWs() {
+  const proto = location.protocol === "https:" ? "wss://" : "ws://";
+  ws = new WebSocket(proto + location.host + "/ws");
+  ws.onopen = () => {
+    $("status").textContent = "CONNECTED";
+    $("status").className = "badge ok";
+  };
+  ws.onclose = () => {
+    $("status").textContent = "RECONNECTING";
+    $("status").className = "badge err";
+    setTimeout(connectWs, 1200);
+  };
+  ws.onmessage = ev => {
+    fpsCount++;
+    const now = performance.now();
+    if (now - fpsLast >= 1000) {
+      curFps = (fpsCount * 1000) / (now - fpsLast);
+      fpsCount = 0;
+      fpsLast = now;
+    }
+    if (hold) return;
+    try {
+      lastData = JSON.parse(ev.data);
+      drawAll(lastData);
+    } catch (e) {}
+  };
+}
+connectWs();
+</script>
+</body>
+</html>

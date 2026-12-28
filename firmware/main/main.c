@@ -8,8 +8,13 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "web_server.h"
 
 static const char *TAG = "app_main";
+
+#define WS_WAVE_PTS      256
+#define WS_FFT_BINS      256
+#define WS_INTERVAL_US   80000  // ~12.5 fps WebSocket stream
 
 static volatile dsp_window_t s_fft_window = DSP_WINDOW_HANN;
 static volatile bool s_run_bench_req = false;
@@ -20,6 +25,7 @@ static float s_ch1_ring[DSP_FFT_RT_SIZE];
 static float s_btl_ring[DSP_FFT_RT_SIZE];
 static dsp_fft_result_t s_fft_ch1;
 static dsp_fft_result_t s_fft_btl;
+static char s_json_buf[8192];
 
 typedef struct {
     float avg_mv;
@@ -61,6 +67,81 @@ static signal_stats_t compute_stats(const float *buf, uint16_t n)
     return st;
 }
 
+// Find rising-edge crossing of signal mean within first 256 samples for stable scope trace
+static uint16_t find_trigger_index(const float *buf, uint16_t len, float level)
+{
+    if (len <= WS_WAVE_PTS + 2) {
+        return 0;
+    }
+    const uint16_t max_start = len - WS_WAVE_PTS;
+    for (uint16_t i = 1; i < max_start; i++) {
+        if (buf[i - 1] < level && buf[i] >= level) {
+            return i;
+        }
+    }
+    return 0;
+}
+
+static size_t append_channel_json(char *dst, size_t cap, size_t pos,
+                                  const char *key,
+                                  const float *wave_buf, uint16_t wave_len,
+                                  const signal_stats_t *st,
+                                  float clip_pct,
+                                  const dsp_fft_result_t *fft)
+{
+    const uint16_t trig = find_trigger_index(wave_buf, wave_len, st->avg_mv);
+    int n = snprintf(dst + pos, cap - pos,
+                     "\"%s\":{\"avg\":%.1f,\"vpp\":%.1f,\"rms\":%.1f,\"clip\":%.1f,"
+                     "\"f1\":%.1f,\"pk\":%.1f,\"thdOk\":%d,\"thd\":%.2f,\"thdn\":%.2f,\"us\":%lld,\"w\":[",
+                     key, st->avg_mv, st->vpp_mv, st->ac_rms_mv, clip_pct,
+                     fft->peak_freq_hz, fft->peak_dbv,
+                     fft->thd_valid ? 1 : 0, fft->thd_pct, fft->thd_n_pct,
+                     (long long)fft->elapsed_us);
+    if (n <= 0 || pos + (size_t)n >= cap) return pos;
+    pos += (size_t)n;
+
+    for (uint16_t i = 0; i < WS_WAVE_PTS; i++) {
+        n = snprintf(dst + pos, cap - pos, "%s%.0f", (i ? "," : ""), wave_buf[trig + i]);
+        if (n <= 0 || pos + (size_t)n >= cap) return pos;
+        pos += (size_t)n;
+    }
+
+    n = snprintf(dst + pos, cap - pos, "],\"f\":[");
+    if (n <= 0 || pos + (size_t)n >= cap) return pos;
+    pos += (size_t)n;
+
+    // Peak-hold downsample 512 FFT bins -> 256 bins for compact Wi-Fi streaming
+    for (uint16_t i = 0; i < WS_FFT_BINS; i++) {
+        const float d0 = fft->mag_dbv[2 * i];
+        const float d1 = fft->mag_dbv[2 * i + 1];
+        const float db = (d0 > d1) ? d0 : d1;
+        n = snprintf(dst + pos, cap - pos, "%s%.1f", (i ? "," : ""), db);
+        if (n <= 0 || pos + (size_t)n >= cap) return pos;
+        pos += (size_t)n;
+    }
+
+    n = snprintf(dst + pos, cap - pos, "]}");
+    if (n > 0 && pos + (size_t)n < cap) pos += (size_t)n;
+    return pos;
+}
+
+static void on_web_cmd(const char *cmd)
+{
+    if (strcmp(cmd, "mode:1") == 0) {
+        adc_sampler_set_mode(ADC_MODE_1CH_FAST);
+    } else if (strcmp(cmd, "mode:2") == 0) {
+        adc_sampler_set_mode(ADC_MODE_2CH_BTL);
+    } else if (strcmp(cmd, "mode:3") == 0) {
+        adc_sampler_set_mode(ADC_MODE_3CH_ALL);
+    } else if (strcmp(cmd, "win:hann") == 0) {
+        s_fft_window = DSP_WINDOW_HANN;
+    } else if (strcmp(cmd, "win:blackman") == 0) {
+        s_fft_window = DSP_WINDOW_BLACKMAN;
+    } else if (strcmp(cmd, "zero:btl") == 0) {
+        s_zero_btl_req = true;
+    }
+}
+
 static void console_mode_task(void *arg)
 {
     ESP_LOGI(TAG, "Console: '1'=1ch 80k, '2'=2ch BTL, '3'=3ch, 'w'=Hann/Blackman, 'z'=Zero BTL, 'b'=Bench+THD test");
@@ -86,17 +167,21 @@ static void console_mode_task(void *arg)
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "=== esp32-s3-oscillo-dsp (Issue #3+#4+#5: GDMA + PIE SIMD FFT + THD+N) ===");
+    ESP_LOGI(TAG, "=== esp32-s3-oscillo-dsp (Issue #3+#4+#5+#7: GDMA + SIMD FFT + THD + Wi-Fi Web UI) ===");
 
     ESP_ERROR_CHECK(dsp_fft_init());
     dsp_fft_run_benchmark();
     dsp_fft_run_thd_self_test();
 
+    // Core 0: Wi-Fi SoftAP + HTTP/WebSocket server
+    ESP_ERROR_CHECK(web_server_start(on_web_cmd));
+
+    // Core 1: GDMA continuous ADC sampler
     adc_sampler_config_t cfg = {
         .initial_mode = ADC_MODE_3CH_ALL,
         .btl_gain_ratio = 1.0f,
         .task_priority = configMAX_PRIORITIES - 2,
-        .core_id = 1,  // Pin ADC/DSP acquisition to Core 1
+        .core_id = 1,
     };
 
     QueueHandle_t frame_queue = NULL;
@@ -106,6 +191,7 @@ void app_main(void)
     xTaskCreatePinnedToCore(console_mode_task, "console_cmd", 2048, NULL, 2, NULL, 0);
 
     int64_t last_log_us = esp_timer_get_time();
+    int64_t last_ws_us = last_log_us;
     uint32_t frames_in_window = 0;
     uint8_t half_idx = 0;
     bool ring_ready = false;
@@ -145,19 +231,64 @@ void app_main(void)
         }
 
         const int64_t now_us = esp_timer_get_time();
-        if (ring_ready && (now_us - last_log_us >= 1000000)) {
+        const bool do_ws = ring_ready && web_server_has_clients() && (now_us - last_ws_us >= WS_INTERVAL_US);
+        const bool do_log = ring_ready && (now_us - last_log_us >= 1000000);
+
+        if (!do_ws && !do_log) {
+            continue;
+        }
+
+        const dsp_window_t win = s_fft_window;
+        signal_stats_t s1 = { 0 }, sb = { 0 };
+
+        if (frame->has_ch1) {
+            s1 = compute_stats(frame->ch1_mv, frame->count);
+            dsp_fft_compute_1024(s_ch1_ring, frame->sample_rate_per_ch_hz, win, &s_fft_ch1);
+        }
+        if (frame->has_ch2_btl) {
+            sb = compute_stats(frame->ch2_btl_mv, frame->count);
+            dsp_fft_compute_1024(s_btl_ring, frame->sample_rate_per_ch_hz, win, &s_fft_btl);
+        }
+
+        if (do_ws) {
+            size_t pos = 0;
+            int n = snprintf(s_json_buf, sizeof(s_json_buf),
+                             "{\"mode\":%d,\"fs\":%lu,\"win\":%d",
+                             (int)frame->mode, (unsigned long)frame->sample_rate_per_ch_hz, (int)win);
+            if (n > 0) pos = (size_t)n;
+
+            if (frame->has_ch1 && pos + 2 < sizeof(s_json_buf)) {
+                s_json_buf[pos++] = ',';
+                pos = append_channel_json(s_json_buf, sizeof(s_json_buf), pos,
+                                          "ch1", frame->ch1_mv, frame->count, &s1,
+                                          frame->ch1_clip_pct, &s_fft_ch1);
+            }
+            if (frame->has_ch2_btl && pos + 2 < sizeof(s_json_buf)) {
+                s_json_buf[pos++] = ',';
+                pos = append_channel_json(s_json_buf, sizeof(s_json_buf), pos,
+                                          "btl", frame->ch2_btl_mv, frame->count, &sb,
+                                          frame->ch2_clip_pct, &s_fft_btl);
+            }
+            if (pos + 2 < sizeof(s_json_buf)) {
+                s_json_buf[pos++] = '}';
+                s_json_buf[pos] = '\0';
+                web_server_broadcast_text(s_json_buf, pos);
+            }
+            last_ws_us = now_us;
+        }
+
+        if (do_log) {
             const float dt_sec = (float)(now_us - last_log_us) / 1e6f;
             const float fps = (float)frames_in_window / dt_sec;
             const float eff_ksps = (fps * (float)frame->count) / 1000.0f;
-            const dsp_window_t win = s_fft_window;
 
-            ESP_LOGI(TAG, "[%s] %.1f fps (eff %.1f kSPS/ch, win=%s, seq=%lu)",
+            ESP_LOGI(TAG, "[%s] %.1f fps (eff %.1f kSPS/ch, win=%s, ws=%d, seq=%lu)",
                      adc_sampler_mode_name(frame->mode),
-                     fps, eff_ksps, dsp_fft_window_name(win), (unsigned long)frame->seq);
+                     fps, eff_ksps, dsp_fft_window_name(win),
+                     web_server_has_clients() ? 1 : 0,
+                     (unsigned long)frame->seq);
 
             if (frame->has_ch1) {
-                signal_stats_t s1 = compute_stats(frame->ch1_mv, frame->count);
-                dsp_fft_compute_1024(s_ch1_ring, frame->sample_rate_per_ch_hz, win, &s_fft_ch1);
                 if (s_fft_ch1.thd_valid) {
                     ESP_LOGI(TAG, "  CH1 (GPIO1): avg=%.1fmV Vpp=%.1fmV rms=%.1fmV clip=%.1f%% | f1=%.1fHz (%.1fdBV) THD=%.2f%% THD+N=%.2f%% (%lldus)",
                              s1.avg_mv, s1.vpp_mv, s1.ac_rms_mv, frame->ch1_clip_pct,
@@ -170,8 +301,6 @@ void app_main(void)
                 }
             }
             if (frame->has_ch2_btl) {
-                signal_stats_t sb = compute_stats(frame->ch2_btl_mv, frame->count);
-                dsp_fft_compute_1024(s_btl_ring, frame->sample_rate_per_ch_hz, win, &s_fft_btl);
                 if (s_fft_btl.thd_valid) {
                     ESP_LOGI(TAG, "  CH2 BTL(x23): avg=%.2fV Vpp=%.2fV rms=%.2fV clip=%.1f%% | f1=%.1fHz (%.1fdBV) THD=%.2f%% THD+N=%.2f%% (%lldus)",
                              sb.avg_mv / 1000.0f, sb.vpp_mv / 1000.0f, sb.ac_rms_mv / 1000.0f, frame->ch2_clip_pct,

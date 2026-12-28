@@ -3,10 +3,18 @@ idf_component_register(
         "main.c"
         "adc_sampler.c"
         "dsp_fft.c"
+        "web_server.c"
     INCLUDE_DIRS
         "."
+    EMBED_TXTFILES
+        "web_ui.html"
     REQUIRES
         esp_adc
         esp_timer
+        esp_wifi
+        esp_netif
+        esp_event
+        nvs_flash
+        esp_http_server
         espressif__esp-dsp
 )
