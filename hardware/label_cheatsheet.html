@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ESP32-S3 DSP Scope 本体貼付用ラベル（実寸印刷）</title>
+<style>
+  @page { size: A4 portrait; margin: 15mm; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: "Meiryo", "Noto Sans JP", system-ui, sans-serif;
+    background: #eef2f6; color: #111; margin: 20px;
+  }
+  .toolbar {
+    margin-bottom: 16px; padding: 10px 14px; background: #fff;
+    border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+  }
+  .toolbar button {
+    padding: 7px 14px; font-size: 13px; font-weight: 700; cursor: pointer;
+    background: #1d4ed8; color: #fff; border: none; border-radius: 6px;
+  }
+  .sheet {
+    display: flex; flex-wrap: wrap; gap: 10mm; align-items: flex-start;
+  }
+  .cut-wrap {
+    padding: 2mm; border: 0.4mm dashed #94a3b8; background: #fff;
+    display: inline-block;
+  }
+  .size-tag {
+    font-size: 8pt; color: #64748b; margin-bottom: 1.5mm;
+  }
+
+  /* ===== ラベル共通 ===== */
+  .label {
+    border: 0.45mm solid #1e293b;
+    border-radius: 1.5mm;
+    overflow: hidden;
+    background: #fff;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .hdr {
+    background: #0f172a; color: #fff;
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 1mm 1.8mm;
+  }
+  .hdr .t { font-weight: 700; letter-spacing: 0.2px; }
+  .hdr .ip { font-family: monospace; color: #7dd3fc; }
+  .wifi {
+    background: #f1f5f9; border-bottom: 0.25mm solid #cbd5e1;
+    padding: 0.6mm 1.8mm; font-family: monospace;
+    display: flex; justify-content: space-between;
+  }
+  table {
+    width: 100%; border-collapse: collapse; flex: 1;
+  }
+  th, td {
+    border-bottom: 0.2mm solid #cbd5e1;
+    padding: 0.5mm 1.2mm; text-align: left; line-height: 1.15;
+  }
+  th { background: #e2e8f0; font-weight: 700; }
+  tr:last-child td { border-bottom: none; }
+  .j1 { font-weight: 700; color: #0369a1; }
+  .j2 { font-weight: 700; color: #b45309; }
+  .btl-row { background: #fffbeb; }
+  .warn {
+    background: #fee2e2; color: #991b1b; font-weight: 700;
+    border-top: 0.35mm solid #ef4444;
+    padding: 0.7mm 1.6mm; text-align: center; line-height: 1.15;
+  }
+
+  /* ===== サイズA: 70 x 45 mm（Cタイプ基板 72x47mm ぴったり） ===== */
+  .lbl-a { width: 70mm; height: 45mm; }
+  .lbl-a .hdr { font-size: 7.2pt; }
+  .lbl-a .wifi { font-size: 6.3pt; }
+  .lbl-a th, .lbl-a td { font-size: 6.4pt; }
+  .lbl-a .warn { font-size: 6.2pt; }
+
+  /* ===== サイズB: 55 x 36 mm（電池ボックス・小型ケース用ミニ） ===== */
+  .lbl-b { width: 55mm; height: 36mm; }
+  .lbl-b .hdr { font-size: 6.2pt; padding: 0.8mm 1.4mm; }
+  .lbl-b .wifi { font-size: 5.2pt; padding: 0.4mm 1.4mm; }
+  .lbl-b th, .lbl-b td { font-size: 5.3pt; padding: 0.35mm 0.9mm; }
+  .lbl-b .warn { font-size: 5.1pt; padding: 0.5mm 1mm; }
+
+  @media print {
+    body { background: #fff; margin: 0; }
+    .toolbar, .size-tag { display: none; }
+    .cut-wrap { border-color: #cbd5e1; }
+  }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <button onclick="window.print()">実寸（100%）で印刷</button>
+  <span>※印刷ダイアログで <b>倍率：100%（実際のサイズ）</b> にして印刷し、点線で切り取って本体・電池ボックスに貼ってください。</span>
+</div>
+
+<div class="sheet">
+  <!-- サイズA: 70 x 45 mm -->
+  <div class="cut-wrap">
+    <div class="size-tag">サイズA：70 × 45 mm（Cタイプ基板 72×47mm 用）</div>
+    <div class="label lbl-a">
+      <div class="hdr">
+        <span class="t">ESP32-S3 DSP Scope</span>
+        <span class="ip">http://192.168.4.1</span>
+      </div>
+      <div class="wifi">
+        <span>SSID: <b>ESP32S3-DSP-Scope</b></span>
+        <span>PW: <b>12345678</b></span>
+      </div>
+      <table>
+        <tr><th>端子</th><th>SW1</th><th>範囲</th><th>主な用途</th></tr>
+        <tr><td class="j1">J1</td><td><b>1: DC</b></td><td>0〜36V</td><td>車電源 (×11)</td></tr>
+        <tr><td class="j1">J1</td><td><b>2: AC1</b></td><td>±8.5V</td><td>電源リップル・高出力</td></tr>
+        <tr><td class="j1">J1</td><td><b>3: AC2</b></td><td>±1.6V</td><td>RCA・スマホイヤホン</td></tr>
+        <tr class="btl-row"><td class="j2">J2</td><td>任意</td><td>±33V</td><td><b>車SP BTL</b> (×23・Zero押)</td></tr>
+      </table>
+      <div class="warn">⚠ 車SPは必ずJ2（GND接続禁止） ／ 実車は乾電池＋Wi-Fi</div>
+    </div>
+  </div>
+
+  <!-- サイズB: 55 x 36 mm -->
+  <div class="cut-wrap">
+    <div class="size-tag">サイズB：55 × 36 mm（単3×4電池ボックス・小型ケース用）</div>
+    <div class="label lbl-b">
+      <div class="hdr">
+        <span class="t">S3 DSP Scope</span>
+        <span class="ip">192.168.4.1</span>
+      </div>
+      <div class="wifi">
+        <span>AP: <b>ESP32S3-DSP-Scope</b></span>
+        <span>PW:<b>12345678</b></span>
+      </div>
+      <table>
+        <tr><th>端子</th><th>SW1</th><th>範囲</th><th>用途</th></tr>
+        <tr><td class="j1">J1</td><td><b>1:DC</b></td><td>0-36V</td><td>車電源(×11)</td></tr>
+        <tr><td class="j1">J1</td><td><b>2:AC1</b></td><td>±8.5V</td><td>リップル/プリ</td></tr>
+        <tr><td class="j1">J1</td><td><b>3:AC2</b></td><td>±1.6V</td><td>RCA/イヤホン</td></tr>
+        <tr class="btl-row"><td class="j2">J2</td><td>任意</td><td>±33V</td><td><b>車SP BTL</b>(×23)</td></tr>
+      </table>
+      <div class="warn">⚠ 車SPはJ2専用(GND禁止)／実車は乾電池+Wi-Fi</div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

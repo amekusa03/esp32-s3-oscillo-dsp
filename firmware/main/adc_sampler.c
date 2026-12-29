@@ -53,7 +53,10 @@ static TaskHandle_t s_task_handle = NULL;
 static QueueHandle_t s_frame_queue = NULL;
 static SemaphoreHandle_t s_ctrl_mutex = NULL;
 
-static adc_sampler_mode_t s_mode = ADC_MODE_3CH_ALL;
+static volatile adc_sampler_mode_t s_mode = ADC_MODE_3CH_ALL;
+static volatile adc_sampler_mode_t s_pending_mode = ADC_MODE_3CH_ALL;
+static volatile bool s_mode_change_req = false;
+static volatile bool s_want_running = false;
 static volatile float s_btl_gain_ratio = 1.0f;
 static volatile float s_btl_offset_mv = 0.0f;
 static volatile bool s_running = false;
@@ -151,11 +154,45 @@ static void adc_sampler_task(void *arg)
     memset(cur, 0, sizeof(*cur));
 
     while (true) {
-        // Wait for GDMA conversion-done notification
+        // Wait for GDMA conversion-done notification (or start/stop/mode-change request)
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
+
+        // ALL adc_continuous_start/stop/config calls MUST happen on this single owner task
+        // because ESP-IDF adc_continuous acquires/releases a FreeRTOS mutex internally.
+        if (s_want_running && !s_running && !s_mode_change_req) {
+            if (adc_continuous_start(s_adc_handle) == ESP_OK) {
+                s_running = true;
+                ESP_LOGI(TAG, "ADC continuous GDMA started");
+            }
+        } else if (!s_want_running && s_running) {
+            s_running = false;
+            adc_continuous_stop(s_adc_handle);
+            ESP_LOGI(TAG, "ADC continuous GDMA stopped");
+        }
+
+        if (s_mode_change_req) {
+            const adc_sampler_mode_t target_mode = s_pending_mode;
+            s_mode_change_req = false;
+            if (s_running) {
+                s_running = false;
+                adc_continuous_stop(s_adc_handle);
+            }
+            adc_continuous_flush_pool(s_adc_handle);
+            if (configure_adc_for_mode(target_mode) == ESP_OK && s_want_running) {
+                if (adc_continuous_start(s_adc_handle) == ESP_OK) {
+                    s_running = true;
+                }
+            }
+            idx_ch1 = idx_ch2p = idx_ch2m = 0;
+            clip_cnt_ch1 = clip_cnt_ch2 = 0;
+            cur->ch1_clipped = false;
+            cur->ch2_clipped = false;
+            continue;
+        }
 
         if (!s_running) {
             idx_ch1 = idx_ch2p = idx_ch2m = 0;
+            clip_cnt_ch1 = clip_cnt_ch2 = 0;
             continue;
         }
 
@@ -291,57 +328,33 @@ esp_err_t adc_sampler_init(const adc_sampler_config_t *cfg, QueueHandle_t *out_f
 
 esp_err_t adc_sampler_start(void)
 {
-    xSemaphoreTake(s_ctrl_mutex, portMAX_DELAY);
-    esp_err_t ret = ESP_OK;
-    if (!s_running) {
-        ret = adc_continuous_start(s_adc_handle);
-        if (ret == ESP_OK) {
-            s_running = true;
-            ESP_LOGI(TAG, "ADC continuous GDMA started");
-        }
+    s_want_running = true;
+    if (s_task_handle != NULL) {
+        xTaskNotifyGive(s_task_handle);
     }
-    xSemaphoreGive(s_ctrl_mutex);
-    return ret;
+    return ESP_OK;
 }
 
 esp_err_t adc_sampler_stop(void)
 {
-    xSemaphoreTake(s_ctrl_mutex, portMAX_DELAY);
-    esp_err_t ret = ESP_OK;
-    if (s_running) {
-        s_running = false;
-        ret = adc_continuous_stop(s_adc_handle);
-        if (ret == ESP_OK) {
-            ESP_LOGI(TAG, "ADC continuous GDMA stopped");
-        }
+    s_want_running = false;
+    if (s_task_handle != NULL) {
+        xTaskNotifyGive(s_task_handle);
     }
-    xSemaphoreGive(s_ctrl_mutex);
-    return ret;
+    return ESP_OK;
 }
 
 esp_err_t adc_sampler_set_mode(adc_sampler_mode_t mode)
 {
     ESP_RETURN_ON_FALSE(mode <= ADC_MODE_3CH_ALL, ESP_ERR_INVALID_ARG, TAG, "Invalid mode");
 
-    xSemaphoreTake(s_ctrl_mutex, portMAX_DELAY);
-    const bool was_running = s_running;
-    esp_err_t ret = ESP_OK;
-
-    if (was_running) {
-        s_running = false;
-        ret = adc_continuous_stop(s_adc_handle);
+    // Non-blocking request executed safely by Core 1 adc_sampler_task between DMA reads
+    s_pending_mode = mode;
+    s_mode_change_req = true;
+    if (s_task_handle != NULL) {
+        xTaskNotifyGive(s_task_handle);
     }
-    if (ret == ESP_OK) {
-        ret = configure_adc_for_mode(mode);
-    }
-    if (ret == ESP_OK && was_running) {
-        ret = adc_continuous_start(s_adc_handle);
-        if (ret == ESP_OK) {
-            s_running = true;
-        }
-    }
-    xSemaphoreGive(s_ctrl_mutex);
-    return ret;
+    return ESP_OK;
 }
 
 adc_sampler_mode_t adc_sampler_get_mode(void)
