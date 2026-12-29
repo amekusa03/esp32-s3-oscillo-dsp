@@ -203,13 +203,22 @@ static esp_err_t init_wifi_softap(void)
     wifi_cfg.ap.channel = WEB_AP_CHANNEL;
     wifi_cfg.ap.max_connection = WEB_AP_MAX_CONN;
     wifi_cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    wifi_cfg.ap.pmf_cfg.required = false;
 
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_AP), TAG, "set AP mode failed");
     ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_AP, &wifi_cfg), TAG, "set AP config failed");
+    ESP_RETURN_ON_ERROR(esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT20), TAG, "set BW failed");
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "esp_wifi_start failed");
 
-    ESP_LOGI(TAG, "Wi-Fi SoftAP started! SSID='%s' PASS='%s' -> http://192.168.4.1/",
-             WEB_AP_SSID, WEB_AP_PASS);
+    // ESP32-S3 SuperMini ceramic antenna fix: reduce TX power from 20 dBm to 8.5 dBm (34 * 0.25 dBm)
+    // to prevent PA saturation / reflection and disable Wi-Fi power save.
+    ESP_RETURN_ON_ERROR(esp_wifi_set_ps(WIFI_PS_NONE), TAG, "set PS failed");
+    ESP_RETURN_ON_ERROR(esp_wifi_set_max_tx_power(34), TAG, "set TX power failed");
+
+    int8_t tx_pwr = 0;
+    esp_wifi_get_max_tx_power(&tx_pwr);
+    ESP_LOGI(TAG, "Wi-Fi SoftAP started! SSID='%s' PASS='%s' CH=%d TX=%.2fdBm -> http://192.168.4.1/",
+             WEB_AP_SSID, WEB_AP_PASS, WEB_AP_CHANNEL, (float)tx_pwr * 0.25f);
     return ESP_OK;
 }
 

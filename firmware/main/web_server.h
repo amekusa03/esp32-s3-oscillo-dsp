@@ -10,7 +10,7 @@ extern "C" {
 
 #define WEB_AP_SSID      "ESP32S3-DSP-Scope"
 #define WEB_AP_PASS      "12345678"
-#define WEB_AP_CHANNEL   6
+#define WEB_AP_CHANNEL   1
 #define WEB_AP_MAX_CONN  4
 
 typedef void (*web_cmd_cb_t)(const char *cmd);
