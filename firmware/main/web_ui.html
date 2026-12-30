@@ -76,6 +76,7 @@
   <button id="wBtn" onclick="toggleWin()">Win: Hann</button>
   <button id="chBtn" onclick="toggleCh()">View: CH1</button>
   <button id="scaleBtn" onclick="toggleScale()">FFT: Log</button>
+  <button id="yBtn" onclick="toggleYScale()">Y: Full</button>
   <button onclick="sendCmd('zero:btl')">Zero BTL</button>
   <button id="recBtn" onclick="toggleRec()">PSRAM: REC</button>
   <button onclick="location.href='/rec.csv'">Save CSV</button>
@@ -113,6 +114,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 let ws = null, hold = false, logScale = true, viewCh = "ch1", curWin = "hann";
+let yMode = 0; // 0:Full, 1:±500mV(±5V), 2:±100mV(±1V), 3:Auto
 let lastData = null, fpsCount = 0, fpsLast = performance.now(), curFps = 0;
 
 function sendCmd(c) {
@@ -131,6 +133,11 @@ function toggleScale() {
   logScale = !logScale;
   $("scaleBtn").textContent = "FFT: " + (logScale ? "Log" : "Linear");
   if (lastData) drawAll(lastData);
+}
+function toggleYScale() {
+  yMode = (yMode + 1) % 4;
+  if (lastData) drawAll(lastData);
+  else $("yBtn").textContent = ["Y: Full", "Y: ±500mV", "Y: ±100mV", "Y: Auto"][yMode];
 }
 function toggleHold() {
   hold = !hold;
@@ -213,15 +220,33 @@ function drawAll(d) {
   drawGrid(wc, ww, wh, 8, 4);
 
   const pts = ch.w || [];
+  const yLabels = isBtl ? ["Y: ±25V", "Y: ±5V", "Y: ±1V", "Y: Auto"] : ["Y: 0-3.3V", "Y: ±500mV", "Y: ±100mV", "Y: Auto"];
+  $("yBtn").textContent = yLabels[yMode];
+  $("yBtn").className = yMode !== 3 ? "active" : "";
+
   if (pts.length > 1) {
-    let minV = pts[0], maxV = pts[0];
-    for (let i = 1; i < pts.length; i++) {
-      if (pts[i] < minV) minV = pts[i];
-      if (pts[i] > maxV) maxV = pts[i];
+    let lo, hi;
+    if (yMode === 0) {
+      lo = isBtl ? -25000 : 0;
+      hi = isBtl ? 25000 : 3300;
+    } else if (yMode === 1) {
+      const mid = isBtl ? 0 : ch.avg;
+      const half = isBtl ? 5000 : 500;
+      lo = mid - half; hi = mid + half;
+    } else if (yMode === 2) {
+      const mid = isBtl ? 0 : ch.avg;
+      const half = isBtl ? 1000 : 100;
+      lo = mid - half; hi = mid + half;
+    } else {
+      let minV = pts[0], maxV = pts[0];
+      for (let i = 1; i < pts.length; i++) {
+        if (pts[i] < minV) minV = pts[i];
+        if (pts[i] > maxV) maxV = pts[i];
+      }
+      const span = Math.max(maxV - minV, isBtl ? 1000 : 100);
+      const pad = span * 0.15;
+      lo = minV - pad; hi = maxV + pad;
     }
-    const span = Math.max(maxV - minV, isBtl ? 1000 : 100);
-    const pad = span * 0.15;
-    const lo = minV - pad, hi = maxV + pad;
 
     // Midline
     wc.strokeStyle = "#334155";
@@ -239,13 +264,15 @@ function drawAll(d) {
     }
     wc.stroke();
 
+    const perDiv = (hi - lo) / 4;
     wc.fillStyle = "#94a3b8";
     wc.font = "11px monospace";
     wc.fillText(fmtV(hi), 6, 13);
+    wc.fillText(fmtV((hi + lo) / 2), 6, wh / 2 - 4);
     wc.fillText(fmtV(lo), 6, wh - 5);
     const frameMs = (pts.length / d.fs) * 1000;
     $("waveTitle").textContent = (isBtl ? "CH2 BTL (x23)" : "CH1 (GPIO1)") + " Waveform";
-    $("waveSub").textContent = `${frameMs.toFixed(2)} ms (${pts.length} pts)`;
+    $("waveSub").textContent = `${fmtV(perDiv)}/div | ${frameMs.toFixed(2)} ms (${pts.length} pts)`;
   }
 
   // 2. FFT Spectrum
