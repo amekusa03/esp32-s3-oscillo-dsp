@@ -1,5 +1,8 @@
 #include "web_server.h"
+#include "psram_recorder.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "esp_check.h"
 #include "esp_event.h"
@@ -81,6 +84,70 @@ static esp_err_t index_get_handler(httpd_req_t *req)
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, (const char *)web_ui_html_start, (ssize_t)html_len);
+}
+
+static esp_err_t rec_csv_get_handler(httpd_req_t *req)
+{
+    psram_rec_status_t st;
+    psram_rec_get_status(&st);
+
+    // Freeze automatically if currently running so exported CSV is coherent
+    if (st.state == REC_STATE_RUNNING) {
+        psram_rec_trigger(0);
+        psram_rec_get_status(&st);
+    }
+
+    // Default export last 32768 samples (~1.2s @ 27kSPS); optional ?all=1 exports full 262144 samples
+    uint32_t max_export = 32768;
+    char qbuf[32];
+    if (httpd_req_get_url_query_str(req, qbuf, sizeof(qbuf)) == ESP_OK) {
+        if (strstr(qbuf, "all=1") != NULL) {
+            max_export = st.valid_samples;
+        }
+    }
+    uint32_t start = (st.valid_samples > max_export) ? (st.valid_samples - max_export) : 0;
+    uint32_t total = st.valid_samples - start;
+
+    httpd_resp_set_type(req, "text/csv; charset=utf-8");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"esp32s3_psram_capture.csv\"");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+
+    char hdr[96];
+    int hlen = snprintf(hdr, sizeof(hdr), "# fs_hz=%lu,samples=%lu,in_psram=%d\nidx,time_ms,ch1_mv,btl_mv\n",
+                        (unsigned long)st.sample_rate_hz, (unsigned long)total, st.in_psram ? 1 : 0);
+    httpd_resp_send_chunk(req, hdr, hlen);
+
+    static int16_t s_ch1_blk[128];
+    static int32_t s_btl_blk[128];
+    static char s_csv_chunk[4096];
+
+    const float ms_per_sample = (st.sample_rate_hz > 0) ? (1000.0f / (float)st.sample_rate_hz) : 0.0f;
+    uint32_t sent = 0;
+    while (sent < total) {
+        size_t got = psram_rec_read_snapshot(start + sent, 128, s_ch1_blk, s_btl_blk);
+        if (got == 0) break;
+
+        size_t pos = 0;
+        for (size_t i = 0; i < got; i++) {
+            uint32_t idx = sent + (uint32_t)i;
+            int n = snprintf(s_csv_chunk + pos, sizeof(s_csv_chunk) - pos,
+                             "%lu,%.3f,%d,%ld\n",
+                             (unsigned long)idx,
+                             (float)idx * ms_per_sample,
+                             (int)s_ch1_blk[i],
+                             (long)s_btl_blk[i]);
+            if (n > 0 && pos + (size_t)n < sizeof(s_csv_chunk)) {
+                pos += (size_t)n;
+            }
+        }
+        if (httpd_resp_send_chunk(req, s_csv_chunk, (ssize_t)pos) != ESP_OK) {
+            return ESP_FAIL;
+        }
+        sent += (uint32_t)got;
+    }
+
+    httpd_resp_send_chunk(req, NULL, 0);
+    return ESP_OK;
 }
 
 static esp_err_t ws_handler(httpd_req_t *req)
@@ -248,9 +315,15 @@ esp_err_t web_server_start(web_cmd_cb_t cmd_cb)
         .handler = ws_handler,
         .is_websocket = true,
     };
+    static const httpd_uri_t csv_uri = {
+        .uri = "/rec.csv",
+        .method = HTTP_GET,
+        .handler = rec_csv_get_handler,
+    };
 
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &index_uri), TAG, "register / failed");
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &ws_uri), TAG, "register /ws failed");
+    ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &csv_uri), TAG, "register /rec.csv failed");
 
     ESP_LOGI(TAG, "HTTP + WebSocket server running on Core 0 (ws://192.168.4.1/ws)");
     return ESP_OK;

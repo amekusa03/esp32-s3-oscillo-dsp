@@ -77,6 +77,8 @@
   <button id="chBtn" onclick="toggleCh()">View: CH1</button>
   <button id="scaleBtn" onclick="toggleScale()">FFT: Log</button>
   <button onclick="sendCmd('zero:btl')">Zero BTL</button>
+  <button id="recBtn" onclick="toggleRec()">PSRAM: REC</button>
+  <button onclick="location.href='/rec.csv'">Save CSV</button>
   <button id="holdBtn" onclick="toggleHold()">RUN</button>
 </div>
 
@@ -135,6 +137,11 @@ function toggleHold() {
   $("holdBtn").textContent = hold ? "HOLD" : "RUN";
   $("holdBtn").className = hold ? "hold" : "";
 }
+let recState = 0;
+function toggleRec() {
+  if (recState === 2) sendCmd("rec:arm");
+  else sendCmd("rec:trig");
+}
 
 function fitCanvas(cv) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -170,6 +177,12 @@ function drawAll(d) {
   $("m3").className = d.mode === 2 ? "active" : "";
   curWin = d.win === 1 ? "blackman" : "hann";
   $("wBtn").textContent = "Win: " + (d.win === 1 ? "Blackman" : "Hann");
+  if (d.rec) {
+    recState = d.rec.st;
+    const sec = d.fs > 0 ? (d.rec.n / d.fs).toFixed(1) : "0.0";
+    $("recBtn").textContent = recState === 2 ? `FROZEN (${sec}s)` : (recState === 1 ? "POST-TRIG..." : `PSRAM (${sec}s)`);
+    $("recBtn").className = recState === 2 ? "hold" : "";
+  }
 
   // Auto-select available channel if active one isn't present in this mode
   let chKey = viewCh;

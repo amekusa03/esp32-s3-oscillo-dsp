@@ -3,6 +3,7 @@ idf_component_register(
         "main.c"
         "adc_sampler.c"
         "dsp_fft.c"
+        "psram_recorder.c"
         "web_server.c"
     INCLUDE_DIRS
         "."

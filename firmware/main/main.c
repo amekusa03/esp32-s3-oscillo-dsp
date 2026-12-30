@@ -8,6 +8,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "psram_recorder.h"
 #include "web_server.h"
 
 static const char *TAG = "app_main";
@@ -139,6 +140,11 @@ static void on_web_cmd(const char *cmd)
         s_fft_window = DSP_WINDOW_BLACKMAN;
     } else if (strcmp(cmd, "zero:btl") == 0) {
         s_zero_btl_req = true;
+    } else if (strcmp(cmd, "rec:trig") == 0) {
+        // Capture 1/4 buffer post-trigger (3/4 pre-trigger + 1/4 post-trigger)
+        psram_rec_trigger(PSRAM_REC_CAPACITY_SAMPLES / 4);
+    } else if (strcmp(cmd, "rec:arm") == 0) {
+        psram_rec_arm();
     }
 }
 
@@ -170,6 +176,7 @@ void app_main(void)
     ESP_LOGI(TAG, "=== esp32-s3-oscillo-dsp (Issue #3+#4+#5+#7: GDMA + SIMD FFT + THD + Wi-Fi Web UI) ===");
 
     ESP_ERROR_CHECK(dsp_fft_init());
+    ESP_ERROR_CHECK(psram_rec_init());
     dsp_fft_run_benchmark();
     dsp_fft_run_thd_self_test();
 
@@ -217,6 +224,11 @@ void app_main(void)
             ESP_LOGI(TAG, "BTL Zero-offset calibrated: %.2f V", new_off / 1000.0f);
         }
 
+        // Push every GDMA frame into the 1MB PSRAM long-memory ring buffer
+        psram_rec_push_frame(frame->ch1_mv, frame->has_ch1,
+                             frame->ch2_btl_mv, frame->has_ch2_btl,
+                             frame->count, frame->sample_rate_per_ch_hz);
+
         // Stitch two 512-sample frames into 1024-sample FFT buffer
         const size_t offset = (size_t)half_idx * ADC_FRAME_SAMPLES;
         if (frame->has_ch1) {
@@ -251,10 +263,13 @@ void app_main(void)
         }
 
         if (do_ws) {
+            psram_rec_status_t rst;
+            psram_rec_get_status(&rst);
             size_t pos = 0;
             int n = snprintf(s_json_buf, sizeof(s_json_buf),
-                             "{\"mode\":%d,\"fs\":%lu,\"win\":%d",
-                             (int)frame->mode, (unsigned long)frame->sample_rate_per_ch_hz, (int)win);
+                             "{\"mode\":%d,\"fs\":%lu,\"win\":%d,\"rec\":{\"st\":%d,\"n\":%lu,\"ps\":%d}",
+                             (int)frame->mode, (unsigned long)frame->sample_rate_per_ch_hz, (int)win,
+                             (int)rst.state, (unsigned long)rst.valid_samples, rst.in_psram ? 1 : 0);
             if (n > 0) pos = (size_t)n;
 
             if (frame->has_ch1 && pos + 2 < sizeof(s_json_buf)) {

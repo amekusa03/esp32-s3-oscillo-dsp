@@ -28,6 +28,9 @@
 - **オンボード THD+N ＆ クリップ検出**（`#5`）
   - パラボリック補間による基本波周波数 $f_1$ 推定＋2〜5次高調波 THD (%) / THD+N (%) 算出（1kHz 理論値 `5.83%` → 実測 `5.83%`）
   - ADC 飽和クリップ率 (`clip %`) およびワンタップ BTL ゼロ点キャリブレーション
+- **PSRAM ロングメモリ・イベントレコーダ**（`#6`）
+  - SuperMini 内蔵 2MB Quad PSRAM 上に **1 MB（262,144 サンプル × 2ch：約 3.3〜9.7 秒連続記録）** のリングバッファを確保（N16R8 の Octal PSRAM にも対応可能）
+  - Web UI からプリ／ポストトリガ凍結（`PSRAM` ボタン）および `GET /rec.csv` による CSV 直接ダウンロードに対応
 - **Wi-Fi SoftAP ＋ 内蔵ブラウザ Web UI**（`#7`）
   - Core 0 で SoftAP (`ESP32S3-DSP-Scope`) ＋ HTTP/WebSocket サーバを稼働（SuperMini セラミックアンテナ向け `TX 8.5 dBm / HT20 / Ch1` 最適化済み）
   - アプリ不要・完全オフラインでスマホ／PC ブラウザからリアルタイム波形・FFT・THD・モード切替を操作可能
@@ -85,7 +88,6 @@ idf.py -p /dev/ttyACM0 flash monitor
 
 コア機能（v1.0）は完了していますが、以下の拡張アイデアについて PR や Fork を歓迎しています（詳細は [Issues](../../issues)）：
 
-- `#6`: PSRAM を使ったロングメモリ・イベントレコーダ（クランキング電圧ドロップ等の長時間記録）
 - `#8`: USB-OTG (TinyUSB CDC / MSC) による高速 PC 接続・データ保存
 - `#9`: Android ネイティブアプリ（Kotlin + Jetpack Compose Canvas）
 - `#10`: 外部 I2S 24-bit ADC (`PCM1808` 等) によるハイレゾ FFT / THD+N 拡張
