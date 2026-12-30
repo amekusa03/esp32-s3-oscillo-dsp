@@ -20,6 +20,8 @@ static const char *TAG = "app_main";
 static volatile dsp_window_t s_fft_window = DSP_WINDOW_HANN;
 static volatile bool s_run_bench_req = false;
 static volatile bool s_zero_btl_req = false;
+static volatile bool s_usb_stream_on = false;
+static volatile bool s_usb_dump_req = false;
 
 // 2 x 512-sample accumulation buffers for 1024-pt real-time FFT
 static float s_ch1_ring[DSP_FFT_RT_SIZE];
@@ -148,9 +150,48 @@ static void on_web_cmd(const char *cmd)
     }
 }
 
+static void usb_dump_psram_csv(void)
+{
+    psram_rec_status_t st;
+    psram_rec_get_status(&st);
+    if (st.state == REC_STATE_RUNNING) {
+        psram_rec_trigger(0);
+        psram_rec_get_status(&st);
+    }
+
+    const uint32_t max_rows = 16384;
+    const uint32_t start = (st.valid_samples > max_rows) ? (st.valid_samples - max_rows) : 0;
+    const uint32_t total = st.valid_samples - start;
+    const float ms_per_sample = (st.sample_rate_hz > 0) ? (1000.0f / (float)st.sample_rate_hz) : 0.0f;
+
+    printf("===CSV_BEGIN fs_hz=%lu samples=%lu in_psram=%d===\n",
+           (unsigned long)st.sample_rate_hz, (unsigned long)total, st.in_psram ? 1 : 0);
+    printf("idx,time_ms,ch1_mv,btl_mv\n");
+
+    static int16_t s_ch1_blk[128];
+    static int32_t s_btl_blk[128];
+    uint32_t sent = 0;
+    while (sent < total) {
+        size_t got = psram_rec_read_snapshot(start + sent, 128, s_ch1_blk, s_btl_blk);
+        if (got == 0) break;
+        for (size_t i = 0; i < got; i++) {
+            uint32_t idx = sent + (uint32_t)i;
+            printf("%lu,%.3f,%d,%ld\n",
+                   (unsigned long)idx,
+                   (float)idx * ms_per_sample,
+                   (int)s_ch1_blk[i],
+                   (long)s_btl_blk[i]);
+        }
+        sent += (uint32_t)got;
+        vTaskDelay(1);  // Yield briefly to keep USB TX buffer flowing cleanly
+    }
+    printf("===CSV_END===\n");
+    fflush(stdout);
+}
+
 static void console_mode_task(void *arg)
 {
-    ESP_LOGI(TAG, "Console: '1'=1ch 80k, '2'=2ch BTL, '3'=3ch, 'w'=Hann/Blackman, 'z'=Zero BTL, 'b'=Bench+THD test");
+    ESP_LOGI(TAG, "Console: '1'/'2'/'3'=mode, 'w'=Hann/Blackman, 'z'=Zero BTL, 'r'=PSRAM Freeze, 'a'=Re-Arm, 'd'=USB CSV Dump, 's'=USB Stream, 'b'=Bench");
     while (true) {
         int c = fgetc(stdin);
         if (c == '1') {
@@ -164,6 +205,15 @@ static void console_mode_task(void *arg)
             ESP_LOGI(TAG, "FFT window switched to: %s", dsp_fft_window_name(s_fft_window));
         } else if (c == 'z' || c == 'Z') {
             s_zero_btl_req = true;
+        } else if (c == 'r' || c == 'R') {
+            psram_rec_trigger(PSRAM_REC_CAPACITY_SAMPLES / 4);
+        } else if (c == 'a' || c == 'A') {
+            psram_rec_arm();
+        } else if (c == 'd' || c == 'D') {
+            s_usb_dump_req = true;
+        } else if (c == 's' || c == 'S') {
+            s_usb_stream_on = !s_usb_stream_on;
+            ESP_LOGI(TAG, "USB JSON stream: %s", s_usb_stream_on ? "ON" : "OFF");
         } else if (c == 'b' || c == 'B') {
             s_run_bench_req = true;
         }
@@ -209,6 +259,10 @@ void app_main(void)
             dsp_fft_run_benchmark();
             dsp_fft_run_thd_self_test();
         }
+        if (s_usb_dump_req) {
+            s_usb_dump_req = false;
+            usb_dump_psram_csv();
+        }
 
         adc_frame_t *frame = NULL;
         if (xQueueReceive(frame_queue, &frame, pdMS_TO_TICKS(500)) != pdTRUE || frame == NULL) {
@@ -243,8 +297,8 @@ void app_main(void)
         }
 
         const int64_t now_us = esp_timer_get_time();
-        const bool do_ws = ring_ready && web_server_has_clients() && (now_us - last_ws_us >= WS_INTERVAL_US);
-        const bool do_log = ring_ready && (now_us - last_log_us >= 1000000);
+        const bool do_ws = ring_ready && (web_server_has_clients() || s_usb_stream_on) && (now_us - last_ws_us >= WS_INTERVAL_US);
+        const bool do_log = ring_ready && !s_usb_stream_on && (now_us - last_log_us >= 1000000);
 
         if (!do_ws && !do_log) {
             continue;
@@ -287,7 +341,12 @@ void app_main(void)
             if (pos + 2 < sizeof(s_json_buf)) {
                 s_json_buf[pos++] = '}';
                 s_json_buf[pos] = '\0';
-                web_server_broadcast_text(s_json_buf, pos);
+                if (web_server_has_clients()) {
+                    web_server_broadcast_text(s_json_buf, pos);
+                }
+                if (s_usb_stream_on) {
+                    printf("JSON:%s\n", s_json_buf);
+                }
             }
             last_ws_us = now_us;
         }

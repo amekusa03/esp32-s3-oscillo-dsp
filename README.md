@@ -31,6 +31,9 @@
 - **PSRAM ロングメモリ・イベントレコーダ**（`#6`）
   - SuperMini 内蔵 2MB Quad PSRAM 上に **1 MB（262,144 サンプル × 2ch：約 3.3〜9.7 秒連続記録）** のリングバッファを確保（N16R8 の Octal PSRAM にも対応可能）
   - Web UI からプリ／ポストトリガ凍結（`PSRAM` ボタン）および `GET /rec.csv` による CSV 直接ダウンロードに対応
+- **USB 高速 PC 接続・データ保存**（`#8`）
+  - ESP32-S3 ネイティブ USB-Serial/JTAG 上で PSRAM スナップショット CSV ダンプ（`'d'` コマンド：16,384 サンプルを約 **1.96秒** で転送）および JSON ライブストリーミング（`'s'` コマンド）を実装
+  - 単一 USB ポートの SuperMini でも `idf.py flash` 自動リセットを壊さず利用可能。PC 受信スクリプト [tools/usb_capture.py](tools/usb_capture.py) 付き
 - **Wi-Fi SoftAP ＋ 内蔵ブラウザ Web UI**（`#7`）
   - Core 0 で SoftAP (`ESP32S3-DSP-Scope`) ＋ HTTP/WebSocket サーバを稼働（SuperMini セラミックアンテナ向け `TX 8.5 dBm / HT20 / Ch1` 最適化済み）
   - アプリ不要・完全オフラインでスマホ／PC ブラウザからリアルタイム波形・FFT・THD・モード切替を操作可能
@@ -80,7 +83,8 @@ idf.py -p /dev/ttyACM0 flash monitor
 - [hardware/LAYOUT.md](hardware/LAYOUT.md) — ESP32-S3 SuperMini ＋ `109694` Cタイプ基板 1枚完結実装ガイド
 - [hardware/pcb.html](hardware/pcb.html) / [hardware/pcb.svg](hardware/pcb.svg) — `109694` 片面最適化インタラクティブ実装・切断・配線図（BFS 短絡検証済み）
 - [hardware/label_cheatsheet.html](hardware/label_cheatsheet.html) — 本体・電池ボックス貼付用の実寸印刷早見表ラベル（70×45mm / 55×36mm）
-- `firmware/` — ESP-IDF v5.4 ファームウェア（`adc_sampler`, `dsp_fft`, `web_server`, `web_ui.html`）
+- `firmware/` — ESP-IDF v5.4 ファームウェア（`adc_sampler`, `dsp_fft`, `psram_recorder`, `web_server`, `web_ui.html`）
+- [tools/usb_capture.py](tools/usb_capture.py) — PC 側 USB 高速 PSRAM CSV 取得スクリプト
 
 ---
 
@@ -88,7 +92,6 @@ idf.py -p /dev/ttyACM0 flash monitor
 
 コア機能（v1.0）は完了していますが、以下の拡張アイデアについて PR や Fork を歓迎しています（詳細は [Issues](../../issues)）：
 
-- `#8`: USB-OTG (TinyUSB CDC / MSC) による高速 PC 接続・データ保存
 - `#9`: Android ネイティブアプリ（Kotlin + Jetpack Compose Canvas）
 - `#10`: 外部 I2S 24-bit ADC (`PCM1808` 等) によるハイレゾ FFT / THD+N 拡張
 
