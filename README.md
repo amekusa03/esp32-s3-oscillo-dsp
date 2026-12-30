@@ -1,10 +1,10 @@
 # esp32-s3-oscillo-dsp
 
-> **Status: Idea / Planning（構想・設計中）**
+> **Status: v1.0 Complete / Working Prototype Verified（実機製作・スマホ波形＆FFT動作確認済み）**
 >
-> **Contributors Wanted!（実装してくれる方を募集中です）**
+> **ESP32-S3 SuperMini ＋ パッシブ AFE 基板（`109694`）での実機製作、GDMA 1〜3ch 連続サンプリング、128-bit PIE SIMD FFT、オンボード THD+N 算出、Wi-Fi SoftAP 内蔵ブラウザ UI によるリアルタイム波形・FFT 観測まで完了しました。**
 >
-> **アイデアと仕様書のみ公開しています。Pull Request（コードの提案）やFork（自由な実装）を大歓迎します！**
+> 拡張アイデア（PSRAM ログ / USB-OTG / ネイティブ Android アプリ / I2S 24-bit ADC など）の Pull Request や Fork も引き続き大歓迎です！
 
 ---
 
@@ -42,6 +42,17 @@
 - [hardware/BOM.md](hardware/BOM.md) / [hardware/BOM.csv](hardware/BOM.csv) — 回路図対応の部品表（BOM）
 - [hardware/LAYOUT.md](hardware/LAYOUT.md) — Cタイプユニバーサル基板（`109694`）向け実装配置図・極性チェック・通電テスト手順
 - [hardware/pcb.html](hardware/pcb.html) / [hardware/pcb.svg](hardware/pcb.svg) — `109694`（片面・十字配線）最適化インタラクティブ実装・切断・配線図（GNDプレーン＋銅箔アイランド・絶縁線9本・BFS短絡検証済み）
+- [hardware/label_cheatsheet.html](hardware/label_cheatsheet.html) — 本体・電池ボックス貼付用の実寸印刷早見表ラベル（70×45mm / 55×36mm）
+
+---
+
+## 完了済み機能（v1.0 実機確認済み）
+
+- **ハードウェア**（`#1`, `#2` 完了）: オペアンプ無しパッシブ AFE（`10k / 20k / 47k / 220k`, `1N5819` クランプ, `470pF` LPF）を `109694` 十字配線基板＋ESP32-S3 SuperMini で 1枚製作・乾電池＆オーディオ入力で動作確認
+- **GDMA 連続サンプリング**（`#3` 完了）: `GPIO1〜3` の 1ch (`80 kSPS`) / 2ch BTL (`40 kSPS×2`) / 3ch (`27 kSPS×3`) 切替・`adc_cali` mV 変換・ソフト擬似差動（×23）
+- **PIE 128-bit SIMD FFT**（`#4` 完了）: `espressif/esp-dsp` により `sc16` 最大 **11.77倍速**（4096点 `0.73 ms`）・`fc32` **2.5倍速**（1024点 `0.54 ms`）を実機計測
+- **オンボード THD+N ＆ クリップ検出**（`#5` 完了）: パラボリック補間による基本波推定＋2〜5次高調波 THD 算出（1kHz 理論値 `5.83%` → 実測 `5.83%`）＋ BTL ゼロ点キャリブレーション
+- **Wi-Fi SoftAP ＋ 内蔵ブラウザ Web UI**（`#7` 完了）: `ESP32S3-DSP-Scope` (`http://192.168.4.1/`) でスマホブラウザからリアルタイム波形・FFT スペクトラム・THD・モード切替を操作可能
 
 ---
 
