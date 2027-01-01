@@ -60,7 +60,12 @@ idf.py -p /dev/ttyACM0 flash monitor
 
 ### 2. スマホ／PC ブラウザから観測
 1. Wi-Fi に接続：**SSID `ESP32S3-DSP-Scope`** ／ **パスワード `12345678`**
-2. ブラウザで **`http://192.168.4.1/`** を開く
+2. 簡易 DNS（キャプティブポータル）対応のため、接続時の自動ポップアップ、またはブラウザで **`http://scope.lan/`**（もしくは **`http://192.168.4.1/`**）を開く
+
+| Wi-Fi 接続 QR (`ESP32S3-DSP-Scope`) | Web UI QR (`http://scope.lan/`) | IP 直指定 QR (`http://192.168.4.1/`) |
+|:---:|:---:|:---:|
+| ![Wi-Fi QR](https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=WIFI%3AT%3AWPA%3BS%3AESP32S3-DSP-Scope%3BP%3A12345678%3B%3B) | ![scope.lan QR](https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=http%3A%2F%2Fscope.lan%2F) | ![IP QR](https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=http%3A%2F%2F192.168.4.1%2F) |
+| `ESP32S3-DSP-Scope` / `12345678` | `http://scope.lan/` | `http://192.168.4.1/` |
 
 ### 3. 接続端子・ロータリースイッチ早見表
 

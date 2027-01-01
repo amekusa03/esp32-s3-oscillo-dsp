@@ -13,6 +13,8 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "lwip/sockets.h"
 #include "nvs_flash.h"
 
 static const char *TAG = "web_server";
@@ -84,6 +86,96 @@ static esp_err_t index_get_handler(httpd_req_t *req)
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, (const char *)web_ui_html_start, (ssize_t)html_len);
+}
+
+static esp_err_t captive_portal_404_handler(httpd_req_t *req, httpd_err_code_t err)
+{
+    (void)err;
+    httpd_resp_set_status(req, "302 Found");
+    httpd_resp_set_hdr(req, "Location", "http://scope.lan/");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, "Redirecting to http://scope.lan/", HTTPD_RESP_USE_STRLEN);
+}
+
+// Lightweight wildcard DNS responder (UDP port 53) for SoftAP captive portal & http://scope.lan/
+static void dns_server_task(void *arg)
+{
+    (void)arg;
+    int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (sock < 0) {
+        ESP_LOGE(TAG, "DNS socket create failed");
+        vTaskDelete(NULL);
+        return;
+    }
+
+    struct sockaddr_in bind_addr = {
+        .sin_family = AF_INET,
+        .sin_port = htons(53),
+        .sin_addr.s_addr = htonl(INADDR_ANY),
+    };
+    if (bind(sock, (struct sockaddr *)&bind_addr, sizeof(bind_addr)) < 0) {
+        ESP_LOGE(TAG, "DNS socket bind failed");
+        close(sock);
+        vTaskDelete(NULL);
+        return;
+    }
+
+    ESP_LOGI(TAG, "Simple DNS (captive portal) running on UDP:53 -> 192.168.4.1 (http://scope.lan/)");
+
+    uint8_t buf[512];
+    for (;;) {
+        struct sockaddr_in src_addr;
+        socklen_t src_len = sizeof(src_addr);
+        int len = recvfrom(sock, buf, sizeof(buf) - 16, 0, (struct sockaddr *)&src_addr, &src_len);
+        if (len < 12) continue;
+
+        // Standard DNS query only (QR=0) with at least 1 question
+        if ((buf[2] & 0x80) != 0) continue;
+        uint16_t qdcount = (uint16_t)((buf[4] << 8) | buf[5]);
+        if (qdcount == 0) continue;
+
+        // Walk QNAME of the first question
+        int pos = 12;
+        while (pos < len && buf[pos] != 0) {
+            if ((buf[pos] & 0xC0) == 0xC0) {
+                pos += 2;
+                break;
+            }
+            pos += buf[pos] + 1;
+        }
+        if (pos < len && buf[pos] == 0) pos++; // skip root label 0x00
+        if (pos + 4 > len) continue;           // need QTYPE (2) + QCLASS (2)
+
+        uint16_t qtype = (uint16_t)((buf[pos] << 8) | buf[pos + 1]);
+        int q_end = pos + 4;
+
+        // Build DNS response header
+        buf[2] = 0x81; // QR=1 (response), Opcode=0, AA=0, TC=0, RD=1
+        buf[3] = 0x80; // RA=1, RCODE=0 (NOERROR)
+        buf[4] = 0x00; buf[5] = 0x01; // QDCOUNT = 1
+        buf[8] = 0x00; buf[9] = 0x00; // NSCOUNT = 0
+        buf[10] = 0x00; buf[11] = 0x00; // ARCOUNT = 0
+
+        int resp_len = q_end;
+        if (qtype == 1 || qtype == 255) { // A or ANY -> 192.168.4.1
+            buf[6] = 0x00; buf[7] = 0x01; // ANCOUNT = 1
+            static const uint8_t ans[16] = {
+                0xC0, 0x0C,             // Name pointer to offset 12
+                0x00, 0x01,             // TYPE = A
+                0x00, 0x01,             // CLASS = IN
+                0x00, 0x00, 0x00, 0x3C, // TTL = 60s
+                0x00, 0x04,             // RDLENGTH = 4
+                192, 168, 4, 1          // RDATA = 192.168.4.1
+            };
+            memcpy(&buf[q_end], ans, sizeof(ans));
+            resp_len = q_end + (int)sizeof(ans);
+        } else {
+            // For AAAA etc., return NOERROR with 0 answers so clients use IPv4 immediately
+            buf[6] = 0x00; buf[7] = 0x00;
+        }
+
+        sendto(sock, buf, resp_len, 0, (struct sockaddr *)&src_addr, src_len);
+    }
 }
 
 static esp_err_t rec_csv_get_handler(httpd_req_t *req)
@@ -324,7 +416,11 @@ esp_err_t web_server_start(web_cmd_cb_t cmd_cb)
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &index_uri), TAG, "register / failed");
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &ws_uri), TAG, "register /ws failed");
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &csv_uri), TAG, "register /rec.csv failed");
+    ESP_RETURN_ON_ERROR(httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, captive_portal_404_handler),
+                        TAG, "register 404 captive portal failed");
 
-    ESP_LOGI(TAG, "HTTP + WebSocket server running on Core 0 (ws://192.168.4.1/ws)");
+    xTaskCreatePinnedToCore(dns_server_task, "dns_srv", 3072, NULL, 3, NULL, 0);
+
+    ESP_LOGI(TAG, "HTTP + WebSocket + DNS server running on Core 0 (http://scope.lan/ | http://192.168.4.1/)");
     return ESP_OK;
 }
