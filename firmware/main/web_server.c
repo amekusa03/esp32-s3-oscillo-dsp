@@ -88,16 +88,37 @@ static esp_err_t index_get_handler(httpd_req_t *req)
     return httpd_resp_send(req, (const char *)web_ui_html_start, (ssize_t)html_len);
 }
 
-static esp_err_t captive_portal_404_handler(httpd_req_t *req, httpd_err_code_t err)
+// Decode DNS wire-format QNAME at buf[12..] into dotted lowercase string (e.g. "scope.lan").
+// Returns index right after the terminating 0x00, or -1 on malformed packet.
+static int dns_decode_qname(const uint8_t *buf, int len, char *out, size_t out_sz)
 {
-    (void)err;
-    httpd_resp_set_status(req, "302 Found");
-    httpd_resp_set_hdr(req, "Location", "http://scope.lan/");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_send(req, "Redirecting to http://scope.lan/", HTTPD_RESP_USE_STRLEN);
+    int pos = 12;
+    size_t oi = 0;
+    while (pos < len) {
+        uint8_t lab_len = buf[pos++];
+        if (lab_len == 0) {
+            if (oi < out_sz) out[oi] = '\0';
+            return pos;
+        }
+        if ((lab_len & 0xC0) != 0 || pos + lab_len > len) {
+            return -1; // compression pointer or truncated label not expected in QNAME
+        }
+        if (oi > 0) {
+            if (oi + 1 >= out_sz) return -1;
+            out[oi++] = '.';
+        }
+        if (oi + lab_len >= out_sz) return -1;
+        for (int i = 0; i < lab_len; i++) {
+            uint8_t c = buf[pos++];
+            if (c >= 'A' && c <= 'Z') c = (uint8_t)(c - 'A' + 'a');
+            out[oi++] = (char)c;
+        }
+    }
+    return -1;
 }
 
-// Lightweight wildcard DNS responder (UDP port 53) for SoftAP captive portal & http://scope.lan/
+// Lightweight DNS responder (UDP port 53): resolves ONLY "scope.lan" -> 192.168.4.1.
+// All other domains receive NXDOMAIN so background traffic is never hijacked.
 static void dns_server_task(void *arg)
 {
     (void)arg;
@@ -120,9 +141,10 @@ static void dns_server_task(void *arg)
         return;
     }
 
-    ESP_LOGI(TAG, "Simple DNS (captive portal) running on UDP:53 -> 192.168.4.1 (http://scope.lan/)");
+    ESP_LOGI(TAG, "Simple DNS running on UDP:53 (scope.lan -> 192.168.4.1, others -> NXDOMAIN)");
 
     uint8_t buf[512];
+    char qname[128];
     for (;;) {
         struct sockaddr_in src_addr;
         socklen_t src_len = sizeof(src_addr);
@@ -134,30 +156,26 @@ static void dns_server_task(void *arg)
         uint16_t qdcount = (uint16_t)((buf[4] << 8) | buf[5]);
         if (qdcount == 0) continue;
 
-        // Walk QNAME of the first question
-        int pos = 12;
-        while (pos < len && buf[pos] != 0) {
-            if ((buf[pos] & 0xC0) == 0xC0) {
-                pos += 2;
-                break;
-            }
-            pos += buf[pos] + 1;
-        }
-        if (pos < len && buf[pos] == 0) pos++; // skip root label 0x00
-        if (pos + 4 > len) continue;           // need QTYPE (2) + QCLASS (2)
+        int pos = dns_decode_qname(buf, len, qname, sizeof(qname));
+        if (pos < 0 || pos + 4 > len) continue; // need QTYPE (2) + QCLASS (2)
 
         uint16_t qtype = (uint16_t)((buf[pos] << 8) | buf[pos + 1]);
         int q_end = pos + 4;
+        bool is_scope = (strcmp(qname, "scope.lan") == 0);
 
         // Build DNS response header
-        buf[2] = 0x81; // QR=1 (response), Opcode=0, AA=0, TC=0, RD=1
-        buf[3] = 0x80; // RA=1, RCODE=0 (NOERROR)
+        buf[2] = 0x84; // QR=1 (response), AA=1 (authoritative), RD=0
         buf[4] = 0x00; buf[5] = 0x01; // QDCOUNT = 1
         buf[8] = 0x00; buf[9] = 0x00; // NSCOUNT = 0
         buf[10] = 0x00; buf[11] = 0x00; // ARCOUNT = 0
 
         int resp_len = q_end;
-        if (qtype == 1 || qtype == 255) { // A or ANY -> 192.168.4.1
+        if (!is_scope) {
+            // Return NXDOMAIN (RCODE=3) for any domain other than scope.lan
+            buf[3] = 0x03;
+            buf[6] = 0x00; buf[7] = 0x00; // ANCOUNT = 0
+        } else if (qtype == 1 || qtype == 255) { // A or ANY -> 192.168.4.1
+            buf[3] = 0x00; // NOERROR
             buf[6] = 0x00; buf[7] = 0x01; // ANCOUNT = 1
             static const uint8_t ans[16] = {
                 0xC0, 0x0C,             // Name pointer to offset 12
@@ -170,7 +188,8 @@ static void dns_server_task(void *arg)
             memcpy(&buf[q_end], ans, sizeof(ans));
             resp_len = q_end + (int)sizeof(ans);
         } else {
-            // For AAAA etc., return NOERROR with 0 answers so clients use IPv4 immediately
+            // For AAAA etc. on scope.lan, return NOERROR with 0 answers so clients use IPv4
+            buf[3] = 0x00;
             buf[6] = 0x00; buf[7] = 0x00;
         }
 
@@ -416,8 +435,6 @@ esp_err_t web_server_start(web_cmd_cb_t cmd_cb)
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &index_uri), TAG, "register / failed");
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &ws_uri), TAG, "register /ws failed");
     ESP_RETURN_ON_ERROR(httpd_register_uri_handler(s_httpd, &csv_uri), TAG, "register /rec.csv failed");
-    ESP_RETURN_ON_ERROR(httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, captive_portal_404_handler),
-                        TAG, "register 404 captive portal failed");
 
     xTaskCreatePinnedToCore(dns_server_task, "dns_srv", 3072, NULL, 3, NULL, 0);
 
